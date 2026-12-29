@@ -1,0 +1,7 @@
+[Unit]
+Description=Учебный юнит с опечатками
+
+[Service]
+ExecStart=/usr/bin/sleep infinity
+Restart=on-falure
+WantedBy=multi-user.target

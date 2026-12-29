@@ -1,0 +1,8 @@
+[Unit]
+Description=Учебная служба с ошибками
+
+[Service]
+Type=exec
+User=ofice
+WorkingDirectory=/srv/ofice
+ExecStart=/usr/bin/pyton3 -m http.server 8081

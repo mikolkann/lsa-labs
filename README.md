@@ -34,5 +34,6 @@ git clone https://github.com/mikolkann/lsa-labs.git ~/lsa-labs
 |---|---|
 | 1 | [Сервер и SSH](tasks/01.md) |
 | 2 | [Службы и расписание](tasks/02.md) |
+| 3 | [Журналы и время](tasks/03.md) |
 
 Рассчитано на Ubuntu Server 26.04 и стенд курса.

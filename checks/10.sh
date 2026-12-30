@@ -33,7 +33,7 @@ chk "scan.txt: полный список портов u-1, u-2 и u-3" "nmap б�
 task 2 class u-2 "Матрица доступа"
 chk "Ненужная служба office-stat остановлена" "Лишнее сначала выключают, потом закрывают" eval 'has "$W/open.txt" ":8090 " && no systemctl -q is-active office-stat'
 task 2 class u-3 "Матрица доступа"
-chk "matrix.txt: четыре адреса и порты, которые должны быть открыты" "Строка: адрес, потом порты через пробел" eval 'has "$W/matrix.txt" "^192\.168\.83\.11 22 8080 *$" && has "$W/matrix.txt" "^192\.168\.83\.12 22 *$" && has "$W/matrix.txt" "^10\.20\.0\.1 53 *$" && has "$W/matrix.txt" "^10\.20\.0\.12 8080 *$"'
+chk "matrix.txt: четыре адреса и порты, которые должны быть открыты" "Строка: адрес, потом порты через пробел" eval 'has "$W/matrix.txt" "^192\.168\.83\.11 22 8080 *$" && has "$W/matrix.txt" "^192\.168\.83\.12 22( 445)? *$" && has "$W/matrix.txt" "^10\.20\.0\.1 53 *$" && has "$W/matrix.txt" "^10\.20\.0\.12( 445)?( 2049)? 8080 *$"'
 task 3 class u-3 "Запереть себя и выбраться"
 chk "Таймер сам выключил файрвол" "systemd-run --unit=ufw-rollback, журнал: journalctl -u ufw-rollback" eval 'sudo journalctl -u ufw-rollback --no-pager -o cat | grep -q "Firewall stopped"'
 chk "ufw включён, вход по SSH только из 192.168.83.0/24" "sudo ufw status verbose" ssh_ok

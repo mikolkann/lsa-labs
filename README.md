@@ -43,5 +43,6 @@ git clone https://github.com/mikolkann/lsa-labs.git ~/lsa-labs
 | 9 | [DNS и DHCP](tasks/09.md) |
 | 10 | [Безопасность](tasks/10.md) |
 | 11 | [FreeIPA: единый вход](tasks/11.md) |
+| 12 | [Общие папки: NFS и Samba](tasks/12.md) |
 
 Рассчитано на Ubuntu Server 26.04 и стенд курса.

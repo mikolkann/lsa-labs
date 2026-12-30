@@ -86,7 +86,7 @@ chk "default.txt: заводская страница, потом пустой �
 task 4 class u-1 "403 и 404"
 chk "why.txt: в журнале три разные причины" "sudo tail -n 3 /var/log/nginx/phones.error.log" eval 'has "$W/why.txt" "is forbidden" && has "$W/why.txt" "13: Permission denied" && has "$W/why.txt" "2: No such file"'
 chk "Правила офиса открываются" "sudo chmod 644 /var/www/phones/rules.html. Папкам нужно 755" eval '[ "$(code $PHONES /rules.html)" = 200 ]'
-chk "Менять файлы сайта посторонние не могут" "sudo find /var/www -perm /002 - права 777 и 666 замените: папкам 755, файлам 644" eval '[ -d /var/www/phones ] && [ -z "$(sudo find /var/www ! -type l -perm /002)" ]'
+chk "Отказ 403 вылечили, но лишнего не открыли" "Прав 777 и 666 нет (sudo find /var/www -perm /002): папкам 755, файлам 644. Нет autoindex on. В nginx.conf строка user www-data, не root" eval '[ -d /var/www/phones ] && [ -z "$(sudo find /var/www ! -type l -perm /002)" ] && ! grep -qE "^[^#]*(autoindex +on|user +root)" <<< "$T"'
 task 4 class u-3 "403 и 404"
 chk "codes.txt: 403, 403, 404, потом 200" "Три адреса до chmod и rules.html после" eval 'has "$W/codes.txt" "^403 docs/" && has "$W/codes.txt" "^404 nope.html" && order "$W/codes.txt" "^403 rules.html" "^200 rules.html"'
 task 5 class u-1 "Портал за прокси"
@@ -101,8 +101,8 @@ task 6 class u-1 "502 и 504"
 chk "upstream.txt: отказ в соединении и молчание" "sudo tail -n 2 /var/log/nginx/portal.error.log" eval 'has "$W/upstream.txt" "Connection refused" && has "$W/upstream.txt" "timed out.*while reading"'
 chk "Таймауты прокси не больше минуты" "proxy_connect_timeout и proxy_read_timeout: 5s, не 600s" slow
 task 6 class u-2 "502 и 504"
-chk "Программа office-web снова отвечает" "sudo systemctl kill -s CONT office-web, sudo systemctl start office-web" eval 'curl -sf -m 5 http://10.20.0.12:8080/ && [ -e "$W/headers.txt" ]'
-chk "После перезагрузки она запустится сама" "sudo systemctl enable office-web" eval 'systemctl -q is-enabled office-web && [ -e "$W/headers.txt" ]'
+chk "Программа office-web снова отвечает" "Нет headers.txt - сначала задание 5. Потом sudo systemctl kill -s CONT office-web, sudo systemctl start office-web" eval 'curl -sf -m 5 http://10.20.0.12:8080/ && [ -e "$W/headers.txt" ]'
+chk "После перезагрузки она запустится сама" "Нет headers.txt - сначала задание 5. Потом sudo systemctl enable office-web" eval 'systemctl -q is-enabled office-web && [ -e "$W/headers.txt" ]'
 task 7 class u-1 "Справочник на PHP"
 chk "PHP-FPM работает и запустится после перезагрузки" "systemctl list-units 'php*'. Потом sudo systemctl enable --now php8.5-fpm" eval '[ -n "$FPM" ] && systemctl -q is-active $FPM && systemctl -q is-enabled $FPM'
 chk "Справочник показывает телефоны, а не текст программы" "Нет location для .php - виден текст. 502 - смотрите phones.error.log" page

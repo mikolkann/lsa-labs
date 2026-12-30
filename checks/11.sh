@@ -38,7 +38,7 @@ chk "srv.txt: где LDAP, где Kerberos и какой у сервера ад�
 task 2 class u-2 "Ввести машину в домен"; member
 task 2 class u-3 "Ввести машину в домен"; member
 task 3 class u-3 "Сотрудники и группы"
-chk "anna, oleg и ivan в группе staff, администратор серверов только anna" "ipa group-show staff, ipa group-show linuxadmins" eval 'for u in anna oleg ivan; do in_grp $u staff || exit 1; done; in_grp anna linuxadmins && ! in_grp oleg linuxadmins && ! in_grp ivan linuxadmins'
+chk "anna, oleg и ivan в группе staff, администратор серверов только anna" "ipa group-show staff, ipa group-show linuxadmins" eval 'in_grp anna staff && in_grp oleg staff && in_grp ivan staff && in_grp anna linuxadmins && ! in_grp oleg linuxadmins && ! in_grp ivan linuxadmins'
 chk "У anna есть ключ SSH в каталоге и оболочка bash" "ipa user-show anna" eval 'sss_ssh_authorizedkeys anna | grep -q "^ssh-" && getent passwd anna | grep -q ":/bin/bash$"'
 chk "anna сменила временный пароль" "kinit anna: спросит временный пароль, потом новый" eval '[ -n "$(ask user-show anna --all --raw | sed -nE "s/^ *krblastpwdchange: ([0-9]+)Z?.*/\1/p")" ] && ! ask user-show anna --all --raw | awk "tolower(\$1) == \"krblastpwdchange:\" { a = \$2 } tolower(\$1) == \"krbpasswordexpiration:\" { b = \$2 } END { exit !(a == b) }"'
 task 4 class u-2 "Первый вход"
@@ -54,7 +54,7 @@ chk "hbac.txt: ответ каталога для oleg до проверки н�
 task 6 class u-2 "sudo из каталога"
 chk "anna может выполнять systemctl, но не всё подряд" "sudo sudo.ws -l -U anna" eval 'L=$(sudo sudo.ws -l -U anna) && grep -q "/usr/bin/systemctl" <<< "$L" && ! grep -qE "\) (NOPASSWD: )?ALL" <<< "$L" && ! sudo grep -rqsE "anna|linuxadmins" /etc/sudoers.d'
 chk "Правило входа пускает anna и в sudo" "HBAC: sudo - отдельная служба" allowed anna u-2 sudo
-chk "anna выполняла systemctl через sudo" "Войдите под anna, команда sudo.ws" eval 'sudo journalctl -o cat --no-pager -g "^ *anna : .*COMMAND=/usr/bin/systemctl"'
+chk "anna выполняла systemctl через sudo" "Войдите под anna, команда sudo.ws" eval 'sudo journalctl -o cat --no-pager -g "^ *anna : TTY=.*COMMAND=/usr/bin/systemctl"'
 chk "Обычный sudo не зависит от SSSD" "update-alternatives --display sudo: должен остаться sudo-rs" eval 'joined && ! readlink -f /usr/bin/sudo | grep -q "sudo\.ws"'
 task 7 class u-2 "Билет вместо ключа"
 chk "anna вошла по билету" "kinit anna на u-3, потом ssh с полным именем" eval 'sudo journalctl -u ssh -o cat --no-pager -g "^Accepted gssapi-with-mic for anna "'
@@ -73,7 +73,7 @@ chk "В failures.md есть запись об отказе sudo" "Какой с
 chk "В failures.md есть запись о SSSD" "Что не запустилось и почему?" note 'SSSD|sssd'
 
 task 11 home u-2 "Часы разошлись"
-chk "Часы u-2 снова идут по chrony" "sudo systemctl start chrony" eval 'sudo journalctl _COMM=sudo-rs _COMM=sudo -o cat --no-pager -g "COMMAND=.*date -s" && systemctl -q is-active chrony && chronyc -n tracking | awk "/^System time/ { exit !(\$4 < 5) }"'
+chk "Часы u-2 снова идут по chrony" "sudo systemctl start chrony" eval 'sudo journalctl -o cat --no-pager -g "COMMAND=/usr/bin/[d]ate -s .*10 min" && systemctl -q is-active chrony && chronyc -n tracking | awk "/^System time/ { exit !(\$4 < 5) }"'
 task 11 home u-3 "Часы разошлись"
 chk "skew.txt: по билету отказ, по ключу вход, потом входит и билет" "ssh по полному имени и ssh -i до и после исправления часов" eval 'order "$W/skew.txt" "Permission denied" "UTC 20" && [ "$(grep -c "UTC 20" "$W/skew.txt")" -ge 2 ]'
 task 12 home u-3 "Пароль, который не подходит"

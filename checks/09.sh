@@ -84,7 +84,7 @@ task 13 home u-1 "Служба active, а адресов нет"
 chk "Kea сама пробует открыть карту ещё раз" "service-sockets-max-retries в $KEA" eval 'kea "\"service-sockets-max-retries\":[1-9]" && only'
 chk "silent.txt: в журнале видно, что карта не открылась" "sudo journalctl -u kea-dhcp4-server | grep SOCKET" has "$W/silent.txt" 'OPEN_SOCKET_FAIL.*eth2|NO_SOCKETS_OPEN'
 task 14 home u-1 "Адреса кончились"
-chk "pool.txt: сервер писал, что выдать нечего" "sudo journalctl -u kea-dhcp4-server | grep ALLOC_FAIL" has "$W/pool.txt" 'ALLOC_FAIL'
+chk "pool.txt: сервер писал, что выдать нечего" "sudo journalctl -u kea-dhcp4-server | grep FAIL_SUBNET" has "$W/pool.txt" 'ALLOC_FAIL'
 chk "Пул снова большой" "pools в $KEA" eval '[ -e "$MARK/09-14" ] && kea "\"pool\":\"10\.20\.0\.100-10\.20\.0\.199\"" && only'
 task 14 home u-2 "Адреса кончились"
 chk "pool.txt: сначала тишина, потом адрес" "sudo timeout 10 dhcpcd -T -L -4 bond0" change "$W/pool.txt" 'SIGTERM' 'bond0: offered 10\.20\.0\.1'

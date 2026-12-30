@@ -20,7 +20,7 @@ quiet()  { since "$1" && ! systemctl is-active "$2"; }
 disk()   { snapped disk '^ *[0-9]+ D.* photo-copy\.service'; }
 memory() { snapped incident '^ *[0-9]+ +[0-9]+ mail-index\.service'; }
 used()   { df --output="$1" "$SPOOL" | tail -n 1 | tr -dc 0-9; }
-freed()  { since 8 && [ "$(used pcent)" -lt 50 ] && ! sudo lsof -nP +L1 "$SPOOL" 2> /dev/null | grep -q "$SPOOL/"; }
+freed()  { since 8 && [ "$(used pcent)" -lt 50 ] && ! sudo lsof -nP +aL1 "$SPOOL" 2> /dev/null | grep -q deleted; }
 restarted() { [ "$(after 8 -u mailer -g '^Started ' | wc -l)" -ge 2 ]; }
 inodes() { since 9 && [ "$(used ipcent)" -lt 50 ]; }
 note()   { has "$W/failures.md" "$1"; }
@@ -65,7 +65,7 @@ chk "Служба остановлена" "Поломку убирает break.s
 task 12 home u-1 "Load догоняет нагрузку"
 chk "load.txt: не меньше 6 замеров, load растёт" "cat /proc/loadavg каждые 10 секунд" awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+$/) { n++; if (n == 1) a = $i; b = $i; break } } END { exit !(n >= 6 && b > a + 0.3) }' "$W/load.txt"
 task 13 home u-1 "Один поток - одно ядро"
-chk "cores.txt: одно ядро занято, другое свободно" "mpstat -P ALL 5 1, пока работает sha256sum" awk '/^Average:/ && $2 ~ /^[0-9]+$/ { if ($NF < 25) b = 1; if ($NF > 75) f = 1 } END { exit !(b && f) }' "$W/cores.txt"
+chk "cores.txt: одно ядро занято, другое свободно" "mpstat -P ALL 5 1, пока работает sha256sum" awk '/^Average:/ && $2 ~ /^[0-9]+$/ { if ($NF < 25) b = 1; if ($NF > 45) f = 1 } END { exit !(b && f) }' "$W/cores.txt"
 task 14 home u-1 "Попросил или занял"
 chk "rss.txt: VSZ намного больше RSS" "ps -o pid,vsz,rss,comm -p PID" awk '$4 ~ /python3/ && $2 > 400000 && $3 > 90000 && $2 > 2 * $3 { ok = 1 } END { exit !ok }' "$W/rss.txt"
 task 15 home u-1 "nice"

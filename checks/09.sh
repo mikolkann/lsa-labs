@@ -17,6 +17,8 @@ listen() { local a; a=$(sudo ss -Hlntp 'sport = :53' | grep '"named"' | awk '{pr
 # Kea слушает eth2 и только её: адреса чужим сетям не раздаём
 only()   { local s; up kea-dhcp4-server && s=$(sudo ss -H0lp | grep '"kea-dhcp4"') && grep -q ':eth2 ' <<< "$s" && ! grep -qE ':(eth0|eth1) ' <<< "$s" && ! kea '"interfaces":\[[^]]*("eth[01]|"\*)'; }
 resv()   { kea "\"hw-address\":\"$MAC\"" && kea '"ip-address":"10\.20\.0\.13"'; }
+# клиента узнаём только по MAC: при загрузке u-3 просит адрес дважды и называет себя по-разному
+bymac()  { kea '"match-client-id":false'; }
 lease()  { sudo sh -c 'cat /var/lib/kea/kea-leases4.csv*' | awk -F, -v m="$MAC" '$1 == "10.20.0.13" && $2 == m && $4 > 0 { f = 1 } END { exit !f }'; }
 dora()   { awk '/DHCPDISCOVER/ && !d { d = NR } /DHCPOFFER/ && d && !o { o = NR } /DHCPREQUEST/ && o && !r { r = NR } /DHCPACK/ && r { ok = 1 } END { exit !ok }' "$1"; }
 client() { sudo test -f "$OWN" && mode "$OWN" '600 root' && resolvectl dns "$1" | grep -qw '10.20.0.1' && resolvectl domain "$1" | grep -qE '~\.( |$)'; }
@@ -61,10 +63,10 @@ chk "only.txt: в офисе адрес предложили, на eth0 никт
 task 7 class u-3 "DHCP для офиса"
 chk "eth2 получает адрес, шлюз и DNS от u-1" "dhcp4: true в 60-office.yaml, networkctl status eth2" eval 'dhcp && client eth2'
 task 8 class u-1 "Постоянный адрес из DHCP"
-chk "Адрес 10.20.0.13 закреплён за картой u-3 и выдан ей" "reservations в $KEA, MAC: ip link show eth2 на u-3" eval 'resv && lease && only'
+chk "Адрес 10.20.0.13 закреплён за картой u-3 и выдан ей" "reservations и match-client-id в $KEA, MAC: ip link show eth2 на u-3" eval 'resv && bymac && lease && only'
 chk "resv.txt: на старый адрес сервер ответил отказом NAK" "журнал Kea после networkctl renew" eval 'has "$W/resv.txt" DHCPNAK && has "$W/resv.txt" "DHCPACK.* to 10\.20\.0\.13:"'
 task 8 class u-3 "Постоянный адрес из DHCP"
-chk "u-3 снова 10.20.0.13, но теперь от DHCP" "sudo networkctl renew eth2" eval 'dhcp && ip -4 -o addr show dev eth2 | grep -qF " 10.20.0.13/24 "'
+chk "u-3 снова 10.20.0.13, но теперь от DHCP" "sudo networkctl renew eth2. Адрес из пула после перезагрузки: на u-1 нет match-client-id" eval 'dhcp && ip -4 -o addr show dev eth2 | grep -qF " 10.20.0.13/24 "'
 task 9 class u-1 "Утро после правок"
 chk "DNS работает, ошибка в настройках исправлена" "sudo named-checkconf покажет файл и строку" fixed
 chk "Резервация снова подходит u-3" "сравните MAC в $KEA и в журнале Kea" eval '[ -e "$MARK/09-9" ] && resv && only'

@@ -29,7 +29,7 @@ serial() { local old new; old=$(awk '/SOA/ { print $7; exit }' "$W/wiki.txt") &&
 change() { [ -s "$1" ] && grep -E "$2|$3" "$1" | awk -v a="$2" -v b="$3" 'NR == 1 && $0 ~ a { x = 1 } { y = ($0 ~ b) } END { exit !(x && y) }'; }
 
 task 1 class u-3 "Кто ответил на вопрос"
-chk "dig.txt: полный ответ dig и отказ NXDOMAIN" "dig example.org и dig nosuch.example.org" eval 'has "$W/dig.txt" "status: NOERROR" && has "$W/dig.txt" "^;; SERVER: 127\.0\.0\.53" && has "$W/dig.txt" "status: NXDOMAIN"'
+chk "dig.txt: полный ответ dig и отказ NXDOMAIN" "dig example.org и dig nosuch.ubuntu.com" eval 'has "$W/dig.txt" "status: NOERROR" && has "$W/dig.txt" "^;; SERVER: 127\.0\.0\.53" && has "$W/dig.txt" "status: NXDOMAIN"'
 task 2 class u-1 "Кому отвечает u-1"
 chk "named слушает офис и eth0, но не eth1" "listen-on в $OPT, sudo ss -lntp | grep named" listen
 chk "Офису u-1 находит любые имена" "dig @10.20.0.1 example.org" code NOERROR @10.20.0.1 example.org

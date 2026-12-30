@@ -79,7 +79,7 @@ task 11 home u-2 "Обратная зона"
 chk "ptr.txt: ответ dig -x для 10.20.0.13" "dig -x 10.20.0.13" has "$W/ptr.txt" '13\.0\.20\.10\.in-addr\.arpa\..*PTR.*u-3\.office\.internal\.'
 task 12 home u-3 "Путь от корня и кэш"
 chk "trace.txt: корень, потом org, потом example.org" "dig +trace example.org" eval 'has "$W/trace.txt" "^\..*NS.*root-servers\.net" && has "$W/trace.txt" "^org\..*NS" && has "$W/trace.txt" "^example\.org\..*IN[[:space:]]+A[[:space:]]"'
-chk "ttl.txt: TTL уменьшался, после очистки кэша снова вырос" "dig @10.20.0.1 +noall +answer example.org, три раза" awk '$1 == "example.org." && $2 != last { t[++n] = last = $2 } END { for (i = 2; i <= n; i++) { if (t[i] < t[i-1]) d = 1; if (d && t[i] > t[i-1]) u = 1 } exit !(d && u) }' "$W/ttl.txt"
+chk "ttl.txt: TTL уменьшался, после очистки кэша снова вырос" "dig @10.20.0.1 +noall +answer ipa.corp.internal, три раза" awk '$1 == "ipa.corp.internal." && $2 != last { t[++n] = last = $2 } END { for (i = 2; i <= n; i++) { if (t[i] < t[i-1]) d = 1; if (d && t[i] > t[i-1]) u = 1 } exit !(d && u) }' "$W/ttl.txt"
 task 13 home u-1 "Служба active, а адресов нет"
 chk "Kea сама пробует открыть карту ещё раз" "service-sockets-max-retries в $KEA" eval 'kea "\"service-sockets-max-retries\":[1-9]" && only'
 chk "silent.txt: в журнале видно, что карта не открылась" "sudo journalctl -u kea-dhcp4-server | grep SOCKET" has "$W/silent.txt" 'OPEN_SOCKET_FAIL.*eth2|NO_SOCKETS_OPEN'

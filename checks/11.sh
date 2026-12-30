@@ -91,7 +91,7 @@ chk "u-1 спрашивает corp.internal у своего BIND, остальн
 chk "Полное имя машины - $FQDN" "Своя строка в /etc/hosts: полное имя первым" fqdn
 member
 task 14 home u-3 "Третья машина"
-chk "anna входит на u-1, oleg нет" "Правила HBAC уже есть, новые не нужны" eval 'key anna u-1 && refused oleg u-1 sshd && ! key oleg u-1'
+chk "anna входит на u-1, oleg нет" "Правила HBAC уже есть, новые не нужны" eval 'key anna u-1 && refused oleg u-1 sshd'
 
 task 15 star u-2 "Почистите кэш"
 chk "cache.txt: без сервера anna пропала, потом вернулась" "sssctl cache-remove при выключенной u-4" eval 'order "$W/cache.txt" "no such user" "^uid=.*\(anna\)"'

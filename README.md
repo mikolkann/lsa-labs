@@ -39,5 +39,6 @@ git clone https://github.com/mikolkann/lsa-labs.git ~/lsa-labs
 | 5 | [Загрузка, восстановление, обновления](tasks/05.md) |
 | 6 | [«Тормозит» и «нет места»](tasks/06.md) |
 | 7 | [Сеть сервера](tasks/07.md) |
+| 8 | [Сервер как шлюз](tasks/08.md) |
 
 Рассчитано на Ubuntu Server 26.04 и стенд курса.

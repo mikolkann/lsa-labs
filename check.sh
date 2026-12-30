@@ -21,7 +21,9 @@ printf '%sЗанятие %s%s   ВМ %s   %s\n' "$B" "$((10#$L))" "$N" "$NODE" "
 . "./checks/$L.sh"
 
 echo
-if [ "$MAX" -eq 0 ]; then
+if [ "$MAX" -eq 0 ] && [ "$STARS" -eq 1 ]; then
+  echo "Задание по желанию, на итог не влияет."
+elif [ "$MAX" -eq 0 ]; then
   echo "На $NODE проверять нечего."
 else
   echo "${B}Готово на $NODE: $GOT из $MAX${N}"

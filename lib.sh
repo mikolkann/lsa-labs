@@ -1,7 +1,7 @@
 # lib.sh - общие функции проверок. Сам по себе не запускается.
 export LC_ALL=C.UTF-8
 NODE=$(hostname -s)
-GOT=0; MAX=0; SKIP=1; KIND=class; OTHER=
+GOT=0; MAX=0; STARS=0; SKIP=1; KIND=class; OTHER=
 if [ -t 1 ]; then G=$'\e[32m'; R=$'\e[31m'; Y=$'\e[33m'; B=$'\e[1m'; N=$'\e[0m'; else G=; R=; Y=; B=; N=; fi
 
 # task НОМЕР class|home|star ВМ "название" - дальше идут проверки этого задания
@@ -25,6 +25,7 @@ chk() {
   local what=$1 hint=$2; shift 2
   [ "$SKIP" -eq 0 ] || return 0
   if [ "$KIND" = star ]; then
+    STARS=1
     if "$@" >/dev/null 2>&1 </dev/null; then printf '  %s★ %s%s\n' "$G" "$what" "$N"
     else printf '  %s☆ %s%s (по желанию)\n      %s\n' "$Y" "$what" "$N" "$hint"; fi
     return 0

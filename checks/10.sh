@@ -22,7 +22,7 @@ banned() { jail status sshd | grep 'Banned IP list' | grep -qw -- "$1"; }
 web()    { [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$SITE$1")" = "$2" ]; }
 locked() { sudo cat "/proc/$(systemctl show -p MainPID --value office-web)/attr/current" | grep -qE '^office-web.*\(enforce\)' && ! sudo grep -qE '^[^#]*flags=.*complain' /etc/apparmor.d/office-web && systemctl cat office-web | grep -q '^AppArmorProfile=office-web'; }
 # в файле $1 строка с $2 раньше строки с $3
-order()  { [ -s "$1" ] && awk -v a="$2" -v b="$3" '$0 ~ a && !x { x = NR } x && NR > x && $0 ~ b { y = 1 } END { exit !y }' "$1"; }
+order()  { [ -s "$1" ] && A=$2 B=$3 awk 'BEGIN { a = ENVIRON["A"]; b = ENVIRON["B"] } $0 ~ a && !x { x = NR } x && NR > x && $0 ~ b { y = 1 } END { exit !y }' "$1"; }
 
 task 1 class u-2 "Что открыто"
 chk "open.txt: список служб, среди них забытая на 8090" "sudo ss -tulpn, пока office-stat работает" has "$W/open.txt" '0\.0\.0\.0:8090 .*python3'

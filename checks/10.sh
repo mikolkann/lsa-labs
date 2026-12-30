@@ -47,7 +47,7 @@ task 4 class u-3 "Файрвол на u-2"
 chk "after.txt: сайт u-2 открыт в офисной сети и закрыт в служебной" "nmap по двум адресам u-2" eval 'has "$W/after.txt" "^8080/tcp +open" && has "$W/after.txt" "^8080/tcp +filtered" && has "$W/after.txt" "^22/tcp +filtered"'
 task 5 class u-1 "Файрвол на шлюзе"
 chk "ufw включён, вход по SSH только из 192.168.83.0/24" "sudo ufw status verbose" ssh_ok
-chk "DNS открыт офису и Zabbix, но не всем" "Порт 53: карта eth2 и адрес 192.168.83.14" eval 'on && { fw "^53 on eth2 +ALLOW IN" || to 53 "10\.20\.0\.0/24"; } && { to 53/tcp "192\.168\.83\.14" || to 53 "192\.168\.83\.14"; } && ! extra 53 "192\.168\.83\.14|10\.20\.0\.0/24|$VPN"'
+chk "DNS открыт офису и Zabbix, но не всем" "Порт 53: карта eth2 и адрес 192.168.83.14" eval 'on && { fw "^53 on eth2 +ALLOW IN" || to 53 "10\.20\.0\.0/24"; } && { to 53/tcp "192\.168\.83\.14" || to 53 "192\.168\.83\.14"; } && ! extra 53 "192\.168\.83\.14|10\.20\.0\.0/24|$VPN" && ! fw "^53(/tcp|/udp)? on eth[01] +ALLOW IN +Anywhere"'
 chk "Zabbix по-прежнему видит u-1" "Порт 10050, адрес 192.168.83.14" zbx_ok
 chk "Чужие пакеты пересылаются только в двух случаях" "ufw route: из офиса в интернет и к сайту на 10.20.0.12" eval 'on && fw "^Anywhere on eth1 +ALLOW FWD +(Anywhere|10\.20\.0\.0/24) on eth2" && fw "^10\.20\.0\.12 8080/tcp( on eth2)? +ALLOW FWD +Anywhere on eth0" && ! fw "allow \(routed\)"'
 chk "NAT цел" "sudo nft list table ip office" eval 'on && sudo nft list table ip office | grep -q "dnat to 10\.20\.0\.12" && sudo nft list table ip office | grep -q "oifname \"eth1\" masquerade"'

@@ -48,7 +48,7 @@ chk "Лишнего правила на порту 8082 больше нет" "su
 task 7 class u-3 "Открыт, закрыт, молчит"
 chk "ports.txt: три порта, три разных ответа" "nc -zv -w 3 на 8080, 8081 и 8082" eval 'has "$W/ports.txt" " 8080 port .*succeeded" && has "$W/ports.txt" "port 8081 .*refused" && has "$W/ports.txt" "port 8082 .*timed out"'
 task 8 class u-1 "Звёздочки - ещё не потери"
-chk "Шлюз снова отвечает на mtr" "break.sh 8 off" eval '[ -e "$MARK/08-8" ] && ! sudo nft list ruleset | grep -q time-exceeded'
+chk "Шлюз снова отвечает на mtr" "break.sh 8 off" eval '[ -e "$MARK/08-8" ] && ! sudo nft list table ip lab08'
 task 8 class u-3 "Звёздочки - ещё не потери"
 chk "mtr.txt: первый шаг молчит, а до 1.1.1.1 пакеты доходят" "mtr -rn после break.sh 8" eval 'has "$W/mtr.txt" "1\.\|-- \?\?\? +100" && awk "\$2 == \"1.1.1.1\" && \$3 + 0 < 100 { f = 1 } END { exit !f }" "$W/mtr.txt"'
 task 9 class u-1 "Авария на шлюзе"

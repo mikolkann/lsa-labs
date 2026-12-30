@@ -16,8 +16,10 @@ MYPUB=$(printf '%s\n' "$PRIV" | wg pubkey 2>/dev/null)
 CONFPUB=$MYPUB                                    # пусто, если в файле осталось слово KEY
 [ -n "$MYPUB" ] || { PRIV=$(sudo cat /etc/wireguard/wg0.key 2>/dev/null); MYPUB=$(printf '%s\n' "$PRIV" | wg pubkey 2>/dev/null); }
 pubfile() { tr -d ' \r\n' < "$W/$1.pub" 2>/dev/null; }
-# файлы WireGuard закрыты, закрытого ключа нет в домашнем каталоге
-secret()  { [ -n "$MYPUB" ] && [ -z "$(sudo find /etc/wireguard -type f ! -name "*.pub" \( -perm /077 -o ! -user root \))" ] && ! printf '%s\n' "$PRIV" | grep -rqsF -f - ~/labs ~/.bash_history; }
+# файлы WireGuard закрыты, закрытого ключа нет нигде в домашнем каталоге. Открытый ключ может лежать и открыто
+PUBS=$(printf '%s\n' "$MYPUB"; conf 'peer[0-9]+' publickey | tr ',' '\n')
+loose()   { local f; while IFS= read -r f; do grep -qxF -- "$(sudo cat "$f" < /dev/null | tr -d ' \r\n')" <<< "$PUBS" || return 0; done < <(sudo find /etc/wireguard -type f ! -name "*.pub" \( -perm /077 -o ! -user root \)); return 1; }
+secret()  { [ -n "$MYPUB" ] && ! loose && ! printf '%s\n' "$PRIV" | grep -rqsF -f - ~; }
 mine()    { [ -n "$MYPUB" ] && [ "$(pubfile "$NODE")" = "$MYPUB" ]; }
 
 # --- файрвол
@@ -42,13 +44,23 @@ peers()   { awk 'NR > 1 { print $1, $4 }' <<< "$RUN"; }
 server()  { [[ "$(conf interface address)" =~ ^10\.13\.0\.1/(2[4-9])$ ]] && [ "$(conf interface listenport)" = 51820 ] && [ "$(port)" = 51820 ] && [ -n "$CONFPUB" ] && [ "$(awk 'NR == 1 { print $2 }' <<< "$RUN")" = "$CONFPUB" ] && ip -4 -o addr show dev wg0 | grep -q ' 10\.13\.0\.1/'; }
 # u-3 есть и в работе, и в файле; ей принадлежит только её адрес
 peer_run()  { [ -n "$(pubfile u-3)" ] && grep -qxF "$(pubfile u-3) 10.13.0.2/32" <<< "$(peers)"; }
+# собеседник один: в файле и в работе
+one_file() { [ "$(grep -c '\.publickey=' <<< "$FILE")" = 1 ]; }
+one_run()  { [ "$(peers | wc -l)" = 1 ]; }
+# команды iptables и nft в PostUp из чужих инструкций: пересылку и подмену адреса они открывают мимо ufw
+hook()    { grep -qiE '^interface\.(pre|post)up=.*(iptables|nft)' <<< "$FILE"; }
 peer_file() { local n; [ -n "$(pubfile u-3)" ] && n=$(grep -F "=$(pubfile u-3)" <<< "$FILE" | grep -oE '^peer[0-9]+\.publickey' | cut -d. -f1) && [[ "$(conf "$n" allowedips)" =~ ^10\.13\.0\.2(/32)?$ ]]; }
 FWD=$(grep ' ALLOW FWD ' <<< "$FW" | grep -v '(v6)')
 route_ok() { grep -E '^(10\.20\.0\.(0/24|12)|Anywhere)( [0-9,]+(/tcp)?)? on eth2 +ALLOW FWD +' <<< "$FWD" | grep -qE " FWD +(Anywhere|$VPN) on wg0( |\$)" && ! fw 'allow \(routed\)' &&
-  ! grep -E " FWD +.* on wg0( |\$)| FWD +10\.13\." <<< "$FWD" | grep -qvE '^[^ ]+( [0-9,]+(/tcp)?)? on eth2 +ALLOW' && ! grep -E '^(10\.20\.0\.0/24|Anywhere) on eth2 ' <<< "$FWD" | grep -qE ' FWD +Anywhere( +#|$)'; }
-nat_no()  { ! sudo nft list ruleset 2>/dev/null | grep -E 'masquerade|snat' | grep -qE '10\.13\.|"wg0"'; }
-dns_ok()  { [ "$(dig +short +time=3 +tries=1 -b 10.13.0.1 @10.20.0.1 www.office.internal | tail -n 1)" = 10.20.0.12 ]; }
-dns_fw()  { fw "^(10\.20\.0\.1 |10\.13\.0\.1 )?53(/udp)?( on wg0)? +ALLOW IN +(Anywhere|$VPN)( |\$)" && { fw '^([0-9.]+ )?53(/udp)? on wg0 ' || fw "^([0-9.]+ )?53(/udp)? +ALLOW IN +$VPN"; } && ! fw '^53(/udp|/tcp)? +ALLOW IN +Anywhere'; }
+  ! grep -E " FWD +.* on wg0( |\$)| FWD +10\.13\." <<< "$FWD" | grep -qvE '^[^ ]+( [0-9,]+(/tcp)?)? on eth2 +ALLOW' && ! grep -E '^(10\.20\.0\.0/24|Anywhere) on eth2 ' <<< "$FWD" | grep -qE ' FWD +Anywhere( +#|$)' &&
+  ! grep -qE ' on wg0 +ALLOW FWD |^10\.13\.[^ ]+ .*ALLOW FWD ' <<< "$FWD" && ! hook; }
+# подмена адреса: годятся только прежние правила - выход в интернет через eth1 и проброс (ct status dnat)
+nat_no()  { ! sudo nft list ruleset 2>/dev/null | grep -E 'masquerade|snat' | grep -v 'ct status dnat' | grep -qE '10\.13\.|"wg0"|oifname "eth2"|^[^"]*$' && ! hook; }
+# в acl записан один клиент: с его адреса отсюда не спросить. Смотрим, что записано и прочитал ли это BIND
+acl_one() { local t; sudo named-checkconf -p 2>/dev/null | sed -n '/^acl "*office"* {/,/^};/p' | grep -qE '^[[:space:]]*10\.13\.0\.2(/32)?;' && t=$(sudo rndc status 2>/dev/null | sed -n 's/^last configured: //p') &&
+  [ -n "$t" ] && [ "$(date -d "$t" +%s)" -ge "$(sudo sh -c 'stat -c %Y /etc/bind/named.conf*' | sort -n | tail -n 1)" ]; }
+dns_ok()  { [ "$(dig +short +time=3 +tries=1 -b 10.13.0.1 @10.20.0.1 www.office.internal | tail -n 1)" = 10.20.0.12 ] || acl_one; }
+dns_fw()  { fw "^(10\.20\.0\.1 |10\.13\.0\.1 )?53(/udp)?( on wg0)? +ALLOW IN +(Anywhere|$VPN)( |\$)" && { fw '^([0-9.]+ )?53(/udp)? on wg0 ' || fw "^([0-9.]+ )?53(/udp)? +ALLOW IN +$VPN"; } && ! fw '^([0-9.]+ )?53(/udp|/tcp)?( on eth[01])? +ALLOW IN +Anywhere'; }
 
 # --- u-2: сервер в офисе
 site_ok() { fwon && { to 8080 || card 8080; } && ! wide 8080 bond0 && ! flood; }
@@ -77,8 +89,8 @@ chk "Закрытый ключ видит только root, копий в до�
 chk "Открытый ключ этой машины лежит и здесь, и на u-1" "~/labs/13/u-3.pub на двух машинах. Меняли ключ? Повторите шаги 2.2 и 2.3" there
 task 3 class u-1 "Сервер"
 chk "Адрес 10.13.0.1/24, порт 51820, в файле и в работе одно и то же" "sudo cat $CONF, sudo wg show. После правки Address или ListenPort - sudo systemctl restart wg-quick@wg0" server
-chk "Собеседник u-3 записан в файл" "PublicKey из ~/labs/13/u-3.pub, AllowedIPs = 10.13.0.2/32. Шире нельзя: чужой адрес уйдёт этому клиенту" peer_file
-chk "Собеседник u-3 действует сейчас" "sudo wg show wg0 allowed-ips. Файл верный, а здесь нет - sudo systemctl reload wg-quick@wg0" peer_run
+chk "Собеседник u-3 записан в файл" "PublicKey из ~/labs/13/u-3.pub, AllowedIPs = 10.13.0.2/32. Шире нельзя: чужой адрес уйдёт этому клиенту. Раздел [Peer] один, лишний удалите" eval 'peer_file && one_file'
+chk "Собеседник u-3 действует сейчас" "sudo wg show wg0 allowed-ips: одна строка, 10.13.0.2/32. Файл верный, а здесь нет - sudo systemctl reload wg-quick@wg0" eval 'peer_run && one_run'
 chk "Туннель поднимется после перезагрузки" "sudo systemctl enable --now wg-quick@wg0" eval 'systemctl -q is-enabled wg-quick@wg0 && systemctl -q is-active wg-quick@wg0'
 task 4 class u-1 "Клиент и закрытый порт"
 chk "closed.txt: пакеты доходили, но их выбросил файрвол" "tcpdump и журнал ядра, пока правила для 51820 нет" eval 'has "$W/closed.txt" "> 192\.168\.83\.11\.51820: UDP, length 148" && has "$W/closed.txt" "UFW BLOCK.*DPT=51820"'
@@ -88,7 +100,7 @@ chk "state.txt: сначала 0 B received, потом рукопожатие" 
 chk "Собеседник - u-1: её ключ и её адрес" "PublicKey из ~/labs/13/u-1.pub, не свой. Endpoint = 192.168.83.11:51820" eval 'peerkey && endpoint'
 chk "Адрес в туннеле 10.13.0.2, ключ подставлен" "Address = 10.13.0.2/24. Вместо KEY - закрытый ключ, шаг 4.2" eval '[ -n "$CONFPUB" ] && [[ "$(conf interface address)" =~ ^10\.13\.0\.2(/(2[4-9]|32))?$ ]]'
 task 5 class u-1 "Туннель есть, офиса нет"
-chk "Из туннеля пускаем только в офис" "sudo ufw status verbose, строки FWD: in on wg0 out on eth2. Нет out - откроется и интернет, нет in - откроется всем" eval 'fwon && route_ok'
+chk "Из туннеля пускаем только в офис" "sudo ufw status verbose, строки FWD: in on wg0 out on eth2. Нет out - откроется и интернет, нет in - откроется всем. Правило обратно, в wg0, не нужно: ответы проходят сами. PostUp с iptables тоже не нужен" eval 'fwon && route_ok'
 task 5 class u-3 "Туннель есть, офиса нет"
 chk "В туннель идут адреса туннеля и офиса, и только они" "AllowedIPs = 10.13.0.0/24, 10.20.0.0/24. Сеть 192.168.83.0/24 сюда нельзя: по ней идёт сам туннель" allowed
 chk "path.txt: маршрут сменился с eth1 на wg0" "ip route get 10.20.0.12 до правки AllowedIPs и после" order "$W/path.txt" '^10\.20\.0\.12 via .* dev eth1' '^10\.20\.0\.12 dev wg0'
@@ -98,17 +110,17 @@ chk "Сайт открыт адресам туннеля" "sudo ufw status verbo
 chk "SSH открыт адресам туннеля, но не всем" "sudo ufw status verbose: 22/tcp, 10.13.0.0/24" eval 'fwon && to 22 && ! wide 22 && ! flood'
 chk "В журнале сайта виден настоящий адрес гостя" "curl http://10.20.0.12:8080/ из дома, потом sudo tail /var/log/office/web.log" eval 'sudo sh -c "zcat -f /var/log/office/web.log*" | grep -q " 10\.13\.0\.2 .*\"[A-Z]* / "'
 task 6 class u-1 "u-2 узнаёт гостя из дома"
-chk "Адрес гостя не подменяется" "sudo nft list ruleset: masquerade для 10.13.0.0/24 не нужен" eval '[ -n "$RUN" ] && nat_no'
+chk "Адрес гостя не подменяется" "sudo nft list ruleset | grep masquerade: для туннеля и для eth2 его быть не должно. Строки PostUp с iptables уберите из файла при остановленной службе: stop, правка, start" eval '[ -n "$RUN" ] && nat_no'
 task 6 class u-3 "u-2 узнаёт гостя из дома"
 chk "ssh.txt: вход на u-2 через туннель" "ssh 10.20.0.12, а не ssh srv: тот идёт по служебной сети" has "$W/ssh.txt" '^10\.13\.0\.2 [0-9]+ 10\.20\.0\.12 22'
 task 7 class u-1 "Имена и общая папка"
-chk "Порт 53 открыт туннелю, остальные нет" "sudo ufw status verbose: 53 on wg0. Правило без порта открывает всё, его удалите" eval 'fwon && dns_fw && ! flood'
+chk "Порт 53 открыт туннелю, остальные нет" "sudo ufw status verbose: 53 on wg0. На eth0 и eth1 порт 53 не открываем. Правило без порта открывает всё, его удалите" eval 'fwon && dns_fw && ! flood'
 chk "BIND отвечает адресам туннеля" "acl office в /etc/bind/named.conf.options, потом sudo rndc reload. Проверка: dig -b 10.13.0.1 @10.20.0.1 www.office.internal" dns_ok
 task 7 class u-2 "Имена и общая папка"
 chk "Папка отдаётся адресам туннеля на запись" "sudo exportfs -v: 10.13.0.0/24, rw. В /etc/exports то же самое, потом sudo exportfs -ra" exp_ok
 chk "Порт 2049 открыт адресам туннеля" "sudo ufw status verbose: 2049/tcp, 10.13.0.0/24" eval 'fwon && { to 2049 || card 2049; } && ! wide 2049 bond0'
 task 7 class u-3 "Имена и общая папка"
-chk "При поднятом туннеле имена спрашиваем у u-1" "DNS = 10.20.0.1 в разделе [Interface]" eval '[[ ",$(conf interface dns)," == *,10.20.0.1,* ]]'
+chk "При поднятом туннеле имена спрашиваем у u-1" "DNS = 10.20.0.1 в разделе [Interface]. Строка пропадает сама - уберите из файла SaveConfig" eval '[[ ",$(conf interface dns)," == *,10.20.0.1,* ]]'
 chk "dns.txt: тишина, потом REFUSED, потом адрес" "dig после каждого шага, tee -a" eval 'order "$W/dns.txt" "no servers could be reached|timed out" "status: REFUSED" && order "$W/dns.txt" "status: REFUSED" "status: NOERROR"'
 chk "team.txt: anna записала файл через туннель" "ls -l и ss -tn сразу после записи" eval 'has "$W/team.txt" " anna .*/srv/team/home\.txt" && has "$W/team.txt" "10\.13\.0\.2:[0-9]+ +10\.20\.0\.12:(2049|nfs)"'
 task 8 class u-1 "Утро после коллеги"
@@ -134,9 +146,9 @@ chk "Верный файл возвращён, запасного не оста�
 task 13 home u-3 "Новый ноутбук без разрыва"
 chk "reload.txt: reload без потерь, restart с потерями" "Два запуска ping -i 0.2 -c 150" order "$W/reload.txt" '150 packets transmitted.*, 0% packet loss' '150 packets transmitted.*([1-9][0-9.]*|0\.[0-9]*[1-9][0-9]*)% packet loss'
 task 13 home u-1 "Новый ноутбук без разрыва"
-chk "Остался один собеседник, u-3, в файле и в работе" "Удалите раздел ivan из файла, потом sudo systemctl reload wg-quick@wg0" eval 'peer_run && peer_file && [ "$(peers | wc -l)" = 1 ] && [ "$(grep -c "\.publickey=" <<< "$FILE")" = 1 ]'
+chk "Остался один собеседник, u-3, в файле и в работе" "Удалите раздел ivan из файла, потом sudo systemctl reload wg-quick@wg0" eval 'peer_run && peer_file && one_file && one_run'
 task 14 home u-1 "Шлюз перезагрузили"
 chk "reboot.txt: туннель поднялся сам, клиент вернулся" "Сразу после входа на u-1: systemctl is-active, wg show, ufw status" eval 'order "$W/reboot.txt" "^active$" "latest handshake:" && has "$W/reboot.txt" "51820" && has "$W/reboot.txt" "ALLOW FWD"'
 
 task 15 star u-3 "MTU"
-chk "mtu.txt: файл не скачался, после уменьшения MTU скачался" "sudo ip link set wg0 mtu 1340 на u-1 и на u-3" order "$W/mtu.txt" 'файл: 0 ' 'файл: 2097152 '
+chk "mtu.txt: файл не скачался, после уменьшения MTU скачался" "sudo ip link set wg0 mtu 1340 на u-1 и на u-3. После опыта - sudo nft delete table inet badlink" eval 'order "$W/mtu.txt" "файл: 0 " "файл: 2097152 " && ! sudo nft list table inet badlink'

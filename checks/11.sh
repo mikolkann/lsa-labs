@@ -3,6 +3,7 @@ need_sudo
 MARK=/var/lib/lsa-labs
 DOM=corp.internal
 FQDN=$NODE.$DOM
+IP=$(ip -4 -o addr show dev eth0 2>/dev/null | awk '{ sub("/.*", "", $4); print $4; exit }')
 note()    { has "$W/failures.md" "$1"; }
 eff()     { sudo sshd -T | grep -qix "$1"; }
 fqdn()    { [ "$(hostname -f)" = "$FQDN" ]; }
@@ -10,34 +11,51 @@ fqdn()    { [ "$(hostname -f)" = "$FQDN" ]; }
 joined()  { sudo klist -k 2>/dev/null | grep -q "host/$FQDN@" && systemctl -q is-active sssd && getent passwd admin; }
 # спрашиваем сам sshd, какие способы входа он предлагает: паролей среди них быть не должно
 nopass()  { sudo sshd -t && eff 'passwordauthentication no' && eff 'kbdinteractiveauthentication no' && ssh -o BatchMode=yes -o ConnectTimeout=5 -o PreferredAuthentications=none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null localadmin@127.0.0.1 2>&1 | grep -qE 'denied \(publickey(,gssapi[a-z-]*)*\)\.'; }
-ticket()  { eff 'gssapiauthentication yes' && { eff 'gssapistrictacceptorcheck no' || [ "$(hostname)" = "$FQDN" ]; }; }
-sockets() { [ -z "$(systemctl --failed --no-legend --plain | grep sssd)" ]; }
+# sshd -T читает файлы, а не службу: служба должна быть перечитана после последней правки
+fresh()   { local f t r
+  systemctl -q is-active ssh || return 0        # ещё не запускалась: прочитает файлы при первом входе
+  f=$(sudo sh -c 'stat -c %Y /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf' | sort -n | tail -n 1) && [ -n "$f" ] || return
+  t=$(date -d "$(systemctl show ssh -p ActiveEnterTimestamp --value)" +%s) || return
+  r=$(systemctl show ssh -p ExecReload | sed -n '/kill/s/.*start_time=\[\([^]]*\)\].*/\1/p')
+  { [ -n "$r" ] && [ "$r" != n/a ] && r=$(date -d "$r" +%s); } || r=0
+  [ "$t" -ge "$f" ] || [ "$r" -ge "$f" ]; }
+ticket()  { eff 'gssapiauthentication yes' && { eff 'gssapistrictacceptorcheck no' || [ "$(hostname)" = "$FQDN" ]; } && fresh; }
+# упавших частей SSSD нет, и включённый сокет работает: иначе он упадёт при следующей загрузке
+sockets() { local u; [ -z "$(systemctl --failed --no-legend --plain | grep sssd)" ] || return
+  for u in $(systemctl list-unit-files 'sssd-*.socket' --state=enabled --no-legend | awk '{ print $1 }'); do systemctl -q is-active "$u" || return; done; }
 # вопросы каталогу задаём от имени самой машины, ваши билеты не трогаем
 ask()     { [ -n "${KT:-}" ] || return 1; sudo env KRB5CCNAME="FILE:$KT" LC_ALL=C.UTF-8 ipa "$@"; }
 KT=; trap '[ -z "$KT" ] || sudo rm -f "$KT"' EXIT
 if command -v ipa >/dev/null && sudo test -s /etc/krb5.keytab; then
   KT=$(mktemp /tmp/lsa11.XXXXXX)
-  sudo timeout 20 kinit -c "FILE:$KT" -kt /etc/krb5.keytab "host/$FQDN" >/dev/null 2>&1 </dev/null || { sudo rm -f "$KT"; KT=; }
+  sudo timeout 20 kinit -c "FILE:$KT" -kt /etc/krb5.keytab "host/$FQDN" >/dev/null 2>&1 </dev/null || { sudo rm -f "$KT"; KT=
+    echo "${Y}Сервер каталога не отвечает: пункты о людях и правилах будут с ✗. u-4 включена? После включения подождите 2-3 минуты.${N}"; }
 fi
 allowed() { ask hbactest --user "$1" --host "$2.$DOM" --service "$3" | grep -q '^Access granted: True'; }
 refused() { ask hbactest --user "$1" --host "$2.$DOM" --service "$3" | grep -q '^Access granted: False'; }
 locked()  { ask user-show "$1" --all | grep -qiE "Account disabled: *$2"; }
 # пароль, который задал администратор, просрочен сразу: время смены и срок совпадают
-ownpw()   { ask user-show "$1" --all --raw | awk 'tolower($1) == "krblastpwdchange:" { a = $2 } tolower($1) == "krbpasswordexpiration:" { b = $2 } END { exit !(a != "" && a != b) }'; }
+declare -A RAW
+raw()     { [ -n "${RAW[$1]+x}" ] || RAW[$1]=$(ask user-show "$1" --all --raw); }
+ownpw()   { raw "$1"; awk 'tolower($1) == "krblastpwdchange:" { a = $2 } tolower($1) == "krbpasswordexpiration:" { b = $2 } END { exit !(a != "" && a != b) }' <<< "${RAW[$1]}"; }
 # правило allow_all выключено или удалено
 alloff()  { ask hbacrule-find | awk '/Rule name:/ { n = $3; k++ } /Enabled:/ && n == "allow_all" && $2 !~ /[Ff]alse|FALSE/ { bad = 1 } END { exit !(k && !bad) }'; }
 # есть правило входа для группы $1 на все машины
 everywhere() { local r; for r in $(ask hbacrule-find --hostcat=all --pkey-only | sed -n 's/^ *Rule name: //p'); do ask hbacrule-show "$r" | grep -qE "User Groups:.*\\b$1\\b" && return 0; done; return 1; }
 # пароль не вводим: заблокированному сервер отказывает раньше, чем спросит пароль
 unlocked() { local o; o=$(LC_ALL=C timeout 20 kinit -c "FILE:/tmp/lsa11.none.$$" "$1" 2>&1 < /dev/null); ! grep -q revoked <<< "$o" && grep -qi password <<< "$o"; }
-in_grp()  { id -nG "$1" 2>/dev/null | grep -qw -- "$2"; }
+# людей и группы спрашиваем у каталога, а не у SSSD: она помнит старый ответ до полутора часов
+grp()     { ask group-show "$1" | sed -n 's/^ *Member users: //p' | tr -d ' ' | tr ',' '\n'; }
+groups_ok() { local s a u; s=$(grp staff); a=$(grp linuxadmins); grep -qx anna <<< "$a" || return 1
+  for u in anna oleg ivan; do grep -qx "$u" <<< "$s" || return 1; done; ! grep -qxE 'oleg|ivan' <<< "$a"; }
+person()  { raw "$1"; grep -qiE '^ *sshpubkeyfp: ' <<< "${RAW[$1]}" && grep -qiE '^ *loginshell: */bin/bash$' <<< "${RAW[$1]}"; }
 key()     { [ "$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o GSSAPIAuthentication=no -i ~/.ssh/"$1"_ed25519 "$1@$2" hostname -s)" = "$2" ]; }
 # в файле $1 строка с $2 раньше строки с $3
 order()   { [ -s "$1" ] && A=$2 B=$3 awk 'BEGIN { a = ENVIRON["A"]; b = ENVIRON["B"] } $0 ~ a && !x { x = NR } x && NR > x && $0 ~ b { y = 1 } END { exit !y }' "$1"; }
 member()  { chk "Машина в домене: есть её ключ, SSSD знает пользователя admin" "ipa-client-install, потом id admin" joined
-  chk "В DNS домена есть адрес $FQDN" "ключ --ip-address при вводе в домен" eval 'dig +short +time=3 +tries=1 "@ipa.$DOM" "$FQDN" | grep -q "^192\.168\.83\."'
-  chk "SSH принимает ключи и билеты, но не пароли" "sudo sshd -T: kbdinteractive - это тоже пароль. Чей файл прочитан первым?" eval 'joined && nopass && ticket'
-  chk "Сокеты SSSD не висят среди упавших" "systemctl --failed" eval 'joined && sockets'; }
+  chk "В DNS домена есть адрес $FQDN" "dig +short @ipa.$DOM $FQDN должен ответить ${IP:-адресом eth0}: ключ --ip-address при вводе в домен" eval '[ -n "$IP" ] && [ "$(dig +short +time=3 +tries=1 "@ipa.$DOM" "$FQDN")" = "$IP" ]'
+  chk "SSH принимает ключи и билеты, но не пароли" "sudo sshd -T: kbdinteractive - это тоже пароль. Чей файл прочитан первым? После правки - reload" eval 'joined && nopass && ticket'
+  chk "Сокеты SSSD не висят среди упавших" "systemctl --failed; сокеты надо выключить (disable --now), а не только сбросить" eval 'joined && sockets'; }
 
 task 1 class u-2 "Найти сервер"; chk "Полное имя машины - $FQDN" "Своя строка в /etc/hosts: полное имя первым" fqdn
 task 1 class u-3 "Найти сервер"
@@ -46,12 +64,12 @@ chk "srv.txt: где LDAP, где Kerberos и какой у сервера ад�
 task 2 class u-2 "Ввести машину в домен"; member
 task 2 class u-3 "Ввести машину в домен"; member
 task 3 class u-3 "Сотрудники и группы"
-chk "anna, oleg и ivan в группе staff, администратор серверов только anna" "ipa group-show staff, ipa group-show linuxadmins" eval 'in_grp anna staff && in_grp oleg staff && in_grp ivan staff && in_grp anna linuxadmins && ! in_grp oleg linuxadmins && ! in_grp ivan linuxadmins'
-chk "У anna есть ключ SSH в каталоге и оболочка bash" "ipa user-show anna" eval 'sss_ssh_authorizedkeys anna | grep -q "^ssh-" && getent passwd anna | grep -q ":/bin/bash$"'
+chk "anna, oleg и ivan в группе staff, администратор серверов только anna" "ipa group-show staff, ipa group-show linuxadmins" groups_ok
+chk "У anna есть ключ SSH в каталоге и оболочка bash" "ipa user-show anna" person anna
 chk "anna сменила временный пароль" "kinit anna: спросит временный пароль, потом новый" ownpw anna
 task 4 class u-2 "Первый вход"
-chk "Дверь sshd открыта сотрудникам и местной группе" "AllowGroups в 20-keys.conf, потом reload" eval 'eff "allowgroups staff" && eff "allowgroups sshusers"'
-chk "Домашний каталог anna создан при входе" "Войдите под anna с u-3" eval '[ "$(stat -c %U /home/anna)" = anna ]'
+chk "Дверь sshd открыта сотрудникам и местной группе" "AllowGroups в 20-keys.conf, потом reload" eval 'eff "allowgroups staff" && eff "allowgroups sshusers" && fresh'
+chk "Домашний каталог anna создан при входе" "Войдите под anna с u-3. Каталога нет и после входа - ввод был без --mkhomedir: sudo pam-auth-update --enable mkhomedir" eval '[ "$(stat -c %U /home/anna)" = anna ]'
 task 4 class u-3 "Первый вход"
 chk "anna входит по ключу на u-3 и на u-2" "Причину отказа ищите в журнале ssh на той машине, куда не пускает" eval 'key anna u-3 && key anna u-2'
 task 5 class u-3 "Кто куда может войти"
@@ -76,8 +94,8 @@ chk "SSSD снова работает, настройки коллеги при�
 task 9 class u-3 "Увольнение и записи"
 chk "Учётная запись oleg выключена, но не удалена" "ipa user-disable" locked oleg True
 chk "oleg не входит на u-3, хотя ключ у него есть" "Подождите десять секунд после user-disable" eval 'locked oleg True && [ -s ~/.ssh/oleg_ed25519 ] && ! key oleg u-3'
-chk "В failures.md есть запись о том, как anna не пустила u-2" "Какая настройка sshd отказала? ~/labs/11/failures.md" note 'AllowGroups'
-chk "В failures.md есть запись об отказе sudo" "Какой службы не хватало в правиле?" note 'HBAC|hbac|служб.*sudo'
+chk "В failures.md есть запись о том, как anna не пустила u-2" "Какая настройка sshd отказала? ~/labs/11/failures.md" note '[Aa]llow[Gg]roups'
+chk "В failures.md есть запись об отказе sudo" "Какой службы не хватало в правиле?" note 'HBAC|hbac|[Сс]лужб.*sudo|sudo.*[Сс]лужб'
 chk "В failures.md есть запись о SSSD" "Что не запустилось и почему?" note 'SSSD|sssd'
 
 task 11 home u-2 "Часы разошлись"

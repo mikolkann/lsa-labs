@@ -42,5 +42,6 @@ git clone https://github.com/mikolkann/lsa-labs.git ~/lsa-labs
 | 8 | [Сервер как шлюз](tasks/08.md) |
 | 9 | [DNS и DHCP](tasks/09.md) |
 | 10 | [Безопасность](tasks/10.md) |
+| 11 | [FreeIPA: единый вход](tasks/11.md) |
 
 Рассчитано на Ubuntu Server 26.04 и стенд курса.

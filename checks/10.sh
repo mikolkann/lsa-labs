@@ -14,7 +14,7 @@ ssh_ok() { on && to 22/tcp '192\.168\.83\.0/24' eth0 && ! wide 22; }
 zbx_ok() { on && to 10050/tcp '192\.168\.83\.14' && ! wide 10050; }
 eff()    { sudo sshd -T | grep -qix "$1"; }
 # спрашиваем сам sshd, какие способы входа он предлагает: так видно, перечитал ли он настройки
-bykeys() { sudo sshd -t && eff 'passwordauthentication no' && eff 'permitrootlogin no' && ssh -o BatchMode=yes -o ConnectTimeout=5 -o PreferredAuthentications=none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null localadmin@127.0.0.1 2>&1 | grep -q 'denied (publickey)\.'; }
+bykeys() { sudo sshd -t && eff 'passwordauthentication no' && eff 'permitrootlogin no' && ssh -o BatchMode=yes -o ConnectTimeout=5 -o PreferredAuthentications=none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null localadmin@127.0.0.1 2>&1 | grep -qE 'denied \(publickey(,gssapi[a-z-]*)*\)\.'; }
 member() { id -nG "$1" | grep -qw sshusers; }
 duty()   { [ "$(ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -i ~/.ssh/duty_ed25519 duty@u-2 hostname)" = u-2 ]; }
 jail()   { sudo fail2ban-client "$@"; }

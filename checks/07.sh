@@ -2,7 +2,8 @@
 need_sudo
 OWN=/etc/netplan/60-office.yaml
 jrn()    { sudo journalctl --no-pager -o cat "$@"; }
-ran()    { jrn -t sudo -g "$1" | grep -q .; }                       # такую команду запускали через sudo
+# команду запускали через sudo; COMMAND= нужен, чтобы не найти в журнале саму эту проверку
+ran()    { local c=$1; shift; jrn -t sudo "$@" -g "COMMAND=[^ ]*$c" | grep -q .; }
 note()   { has "$W/failures.md" "$1"; }
 cards()  { local c; for c in "$@"; do [ -e "/sys/class/net/$c" ] || return 1; done; }
 addr()   { ip -4 -o addr show dev "$1" | grep -qF " $2 "; }
@@ -16,7 +17,7 @@ dns()    { [ -e /var/lib/lsa-labs/07-7 ] && ! sudo grep -rqF 192.0.2.53 /etc/net
 bond()   { local b=/sys/class/net/bond0/bonding; grep -q active-backup $b/mode && grep -qw eth2 $b/slaves && grep -qw eth3 $b/slaves && ! grep -q 'MII Status: down' /proc/net/bonding/bond0; }
 fom()    { grep -q active /sys/class/net/bond0/bonding/fail_over_mac; }
 failed() { has "$W/bond.txt" 'Currently Active Slave: eth3' && has "$W/bond.txt" 'MII Status: down'; }
-after()  { ran 'ip addr add 10\.20\.0\.222' && ! jrn -b -t sudo -g 'ip addr add 10\.20\.0\.222' | grep -q . && ! ip -4 -o addr | grep -qF 10.20.0.222 && addr bond0 10.20.0.12/24; }
+after()  { local c='ip addr add 10\.20\.0\.222'; ran "$c" && no ran "$c" -b && ! ip -4 -o addr | grep -qF 10.20.0.222 && addr bond0 10.20.0.12/24; }
 
 task 0 class u-1 "Новая карта"; chk "Карта eth2 стоит" "Stand-Net.ps1 -Add на Windows" cards eth2
 task 0 class u-2 "Новые карты"; chk "Карты eth2 и eth3 стоят" "Stand-Net.ps1 -Add на Windows" cards eth2 eth3

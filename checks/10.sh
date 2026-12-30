@@ -72,7 +72,7 @@ chk "Сайт снова открывается с ПК" "sudo ufw status number
 chk "Документы открываются, профиль по-прежнему enforce" "sudo journalctl -k -g DENIED" eval '[ -e "$MARK/10-9" ] && locked && web /docs/price.html 200 && web /copy.tar.gz 404'
 task 9 class u-3 "Записи о поломках"
 chk "В failures.md есть запись о шлюзе" "Симптом, как нашли, причина, как исправили: ~/labs/10/failures.md" note 'ufw route|FWD|пересыл|routed'
-chk "В failures.md есть запись о блокировке 10.20.0.1" "Кто приходит на u-2 с этого адреса?" note '10\.20\.0\.1([^0-9.]|\.?$)'
+chk "В failures.md есть запись о блокировке 10.20.0.1" "Кто приходит на u-2 с этого адреса?" note '10\.20\.0\.1\.?([^0-9.]|$)'
 chk "В failures.md есть запись о документах" "Кто не дал службе прочитать файл?" note 'AppArmor|apparmor|DENIED'
 
 task 11 home u-2 "Порядок правил"

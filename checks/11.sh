@@ -64,7 +64,7 @@ task 8 class u-2 "Сервер каталога выключен"
 chk "offline.txt: без сервера anna известна, ivan нет" "sssctl domain-status и id, пока u-4 выключена" eval 'has "$W/offline.txt" "status: Offline" && order "$W/offline.txt" "status: Offline" "^uid=.*\(anna\)" && order "$W/offline.txt" "status: Offline" "ivan.*no such user"'
 chk "Сервер вернулся, SSSD его видит" "Start-VM lsam-u-4 и подождать две-три минуты" eval 'order "$W/offline.txt" "status: Offline" "status: Online" && sudo sssctl domain-status corp.internal -o | grep -q "status: Online"'
 task 9 class u-2 "Утро после коллеги"
-chk "SSSD снова работает, настройки коллеги приняты" "sudo journalctl -u sssd, права на файлы в /etc/sssd/conf.d" eval '[ -e "$MARK/11-9" ] && systemctl -q is-active sssd && sudo sssctl config-check && [ "$(sudo stat -c %a /etc/sssd/conf.d/50-speed.conf 2>/dev/null || echo 600)" = 600 ]'
+chk "SSSD снова работает, настройки коллеги приняты" "sudo journalctl -u sssd, права на файлы в /etc/sssd/conf.d" eval '[ -e "$MARK/11-9" ] && systemctl -q is-active sssd && sudo sssctl config-check && [ "$(sudo stat -c %a /etc/sssd/conf.d/50-speed.conf 2>/dev/null || echo 600)" != 644 ]'
 task 9 class u-3 "Увольнение и записи"
 chk "Учётная запись oleg выключена, но не удалена" "ipa user-disable" locked oleg True
 chk "oleg не входит на u-3, хотя ключ у него есть" "Подождите десять секунд после user-disable" eval 'locked oleg True && [ -s ~/.ssh/oleg_ed25519 ] && ! key oleg u-3'

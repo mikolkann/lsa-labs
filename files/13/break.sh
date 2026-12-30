@@ -11,7 +11,10 @@ usage() { sed -n '2,4s/^# *//p' "$0"; exit 1; }
 [ "$N" = 8 ] || usage
 
 case "$(hostname -s)$OFF" in
-  u-1) wg show wg0 > /dev/null 2>&1 && grep -qE '^[[:space:]]*AllowedIPs.*10\.13\.0\.2(/32|[[:space:],]|$)' "$CONF" ||
+  u-1) if [ -e "$MARK/13-8" ] && grep -qE '^[[:space:]]*AllowedIPs.*10\.13\.0\.3' "$CONF" &&
+          ! grep -qE '^[[:space:]]*AllowedIPs.*10\.13\.0\.2' "$CONF"; then
+         echo "Поломка уже на месте, второй раз не нужно."; exit 0; fi
+     wg show wg0 > /dev/null 2>&1 && grep -qE '^[[:space:]]*AllowedIPs.*10\.13\.0\.2(/32|[[:space:],]|$)' "$CONF" ||
          { echo "Сначала сделайте задания 3 и 4: туннель wg0 на u-1 не работает или в $CONF нет 10.13.0.2/32" >&2; exit 1; }
      sed -i -E '/^[[:space:]]*AllowedIPs/ s#10\.13\.0\.2(/32)?#10.13.0.3/32#' "$CONF"
      systemctl reload wg-quick@wg0

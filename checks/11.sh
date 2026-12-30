@@ -22,6 +22,10 @@ fi
 allowed() { ask hbactest --user "$1" --host "$2.$DOM" --service "$3" | grep -q '^Access granted: True'; }
 refused() { ask hbactest --user "$1" --host "$2.$DOM" --service "$3" | grep -q '^Access granted: False'; }
 locked()  { ask user-show "$1" --all | grep -qiE "Account disabled: *$2"; }
+# пароль, который задал администратор, просрочен сразу: время смены и срок совпадают
+ownpw()   { ask user-show "$1" --all --raw | awk 'tolower($1) == "krblastpwdchange:" { a = $2 } tolower($1) == "krbpasswordexpiration:" { b = $2 } END { exit !(a != "" && a != b) }'; }
+# есть правило входа для группы $1 на все машины
+everywhere() { local r; for r in $(ask hbacrule-find --hostcat=all --pkey-only | sed -n 's/^ *Rule name: //p'); do ask hbacrule-show "$r" | grep -qE "User Groups:.*\\b$1\\b" && return 0; done; return 1; }
 in_grp()  { id -nG "$1" 2>/dev/null | grep -qw -- "$2"; }
 key()     { [ "$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o GSSAPIAuthentication=no -i ~/.ssh/"$1"_ed25519 "$1@$2" hostname -s)" = "$2" ]; }
 # в файле $1 строка с $2 раньше строки с $3
@@ -40,7 +44,7 @@ task 2 class u-3 "Ввести машину в домен"; member
 task 3 class u-3 "Сотрудники и группы"
 chk "anna, oleg и ivan в группе staff, администратор серверов только anna" "ipa group-show staff, ipa group-show linuxadmins" eval 'in_grp anna staff && in_grp oleg staff && in_grp ivan staff && in_grp anna linuxadmins && ! in_grp oleg linuxadmins && ! in_grp ivan linuxadmins'
 chk "У anna есть ключ SSH в каталоге и оболочка bash" "ipa user-show anna" eval 'sss_ssh_authorizedkeys anna | grep -q "^ssh-" && getent passwd anna | grep -q ":/bin/bash$"'
-chk "anna сменила временный пароль" "kinit anna: спросит временный пароль, потом новый" eval '[ -n "$(ask user-show anna --all --raw | sed -nE "s/^ *krblastpwdchange: ([0-9]+)Z?.*/\1/p")" ] && ! ask user-show anna --all --raw | awk "tolower(\$1) == \"krblastpwdchange:\" { a = \$2 } tolower(\$1) == \"krbpasswordexpiration:\" { b = \$2 } END { exit !(a == b) }"'
+chk "anna сменила временный пароль" "kinit anna: спросит временный пароль, потом новый" ownpw anna
 task 4 class u-2 "Первый вход"
 chk "Дверь sshd открыта сотрудникам и местной группе" "AllowGroups в 20-keys.conf, потом reload" eval 'eff "allowgroups staff" && eff "allowgroups sshusers"'
 chk "Домашний каталог anna создан при входе" "Войдите под anna с u-3" eval '[ "$(stat -c %U /home/anna)" = anna ]'
@@ -48,7 +52,7 @@ task 4 class u-3 "Первый вход"
 chk "anna входит по ключу на u-3 и на u-2" "Причину отказа ищите в журнале ssh на той машине, куда не пускает" eval 'key anna u-3 && key anna u-2'
 task 5 class u-3 "Кто куда может войти"
 chk "Правило allow_all выключено" "ipa hbacrule-find" eval 'ask hbacrule-show allow_all | grep -qiE "Enabled: *False"'
-chk "Администраторы входят на все машины" "ipa hbactest --user anna --host ... --service sshd" eval 'allowed anna u-2 sshd && allowed anna u-3 sshd && ask hbacrule-find --hostcat=all | grep -q "User Groups:.*linuxadmins"'
+chk "Администраторы входят на все машины" "ipa hbactest --user anna --host ... --service sshd" eval 'allowed anna u-2 sshd && allowed anna u-3 sshd && everywhere linuxadmins'
 chk "Сотрудник входит на u-3 и не входит на u-2" "ipa hbactest --user ivan --host ... --service sshd" eval 'allowed ivan u-3 sshd && refused ivan u-2 sshd'
 chk "hbac.txt: ответ каталога для oleg до проверки на деле" "ipa hbactest, цикл по двум машинам" eval 'has "$W/hbac.txt" "^Access granted: False" && has "$W/hbac.txt" "^Access granted: True"'
 task 6 class u-2 "sudo из каталога"

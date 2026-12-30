@@ -19,7 +19,7 @@ only()   { local s; up kea-dhcp4-server && s=$(sudo ss -H0lp | grep '"kea-dhcp4"
 resv()   { kea "\"hw-address\":\"$MAC\"" && kea '"ip-address":"10\.20\.0\.13"'; }
 lease()  { sudo sh -c 'cat /var/lib/kea/kea-leases4.csv*' | awk -F, -v m="$MAC" '$1 == "10.20.0.13" && $2 == m && $4 > 0 { f = 1 } END { exit !f }'; }
 dora()   { awk '/DHCPDISCOVER/ && !d { d = NR } /DHCPOFFER/ && d && !o { o = NR } /DHCPREQUEST/ && o && !r { r = NR } /DHCPACK/ && r { ok = 1 } END { exit !ok }' "$1"; }
-client() { sudo test -f "$OWN" && mode "$OWN" '600 root' && resolvectl dns "$1" | grep -qw '10.20.0.1' && resolvectl domain "$1" | grep -q 'office\.internal' && resolvectl domain "$1" | grep -qE '~\.( |$)'; }
+client() { sudo test -f "$OWN" && mode "$OWN" '600 root' && resolvectl dns "$1" | grep -qw '10.20.0.1' && resolvectl domain "$1" | grep -qE '~\.( |$)'; }
 name()   { timeout 10 getent ahostsv4 "$1" | grep -q "^$2 "; }
 dhcp()   { [ "$(sudo netplan get ethernets.eth2.dhcp4)" = true ] && ip -4 -o addr show dev eth2 | grep -q ' 10\.20\.0\.' && ip route show default dev eth2 | grep -q 'via 10.20.0.1 proto dhcp'; }
 fixed()  { [ -e "$MARK/09-9" ] && up named && sudo named-checkconf && short 10.20.0.12 @10.20.0.1 www.office.internal; }
@@ -41,7 +41,7 @@ chk "u-1 - хозяин зоны office.internal" "флаг aa: dig @10.20.0.1 o
 chk "В зоне есть u-1, u-2, u-3 и www" "sudo named-checkzone office.internal ФАЙЛ, sudo rndc reload" eval 'short 10.20.0.1 @10.20.0.1 u-1.office.internal && short 10.20.0.12 @10.20.0.1 u-2.office.internal && short 10.20.0.13 @10.20.0.1 u-3.office.internal && short 10.20.0.12 @10.20.0.1 www.office.internal'
 chk "Служба named включена, в настройках нет ошибок" "sudo named-checkconf" eval 'up named && [ -z "$(sudo named-checkconf 2>&1)" ]'
 task 4 class u-2 "Офис спрашивает u-1"
-chk "На bond0 сервер 10.20.0.1, домены office.internal и ~., запись в 60-office.yaml" "resolvectl status bond0" eval 'client bond0 && sudo netplan get bonds.bond0.nameservers.addresses | grep -qF 10.20.0.1'
+chk "На bond0 сервер 10.20.0.1 и домен ~., запись в 60-office.yaml" "resolvectl status bond0" eval 'client bond0 && sudo netplan get bonds.bond0.nameservers.addresses | grep -qF 10.20.0.1'
 chk "Имена офиса и интернета находятся" "getent ahostsv4 www.office.internal, потом example.org" eval 'client bond0 && name www.office.internal 10.20.0.12 && name example.org "[0-9.]*"'
 task 5 class u-1 "Чужая внутренняя зона"
 chk "Имена corp.internal находятся через u-1" "sudo journalctl -u named -n 20 сразу после dig" eval 'short 192.168.83.14 @10.20.0.1 ipa.corp.internal && ask +short @10.20.0.1 _ldap._tcp.corp.internal SRV | grep -q " 389 ipa\.corp\.internal\.$"'

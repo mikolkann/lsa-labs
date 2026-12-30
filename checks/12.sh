@@ -15,22 +15,27 @@ FW=$(sudo ufw status verbose 2>/dev/null)
 fw()      { grep -qE "$1" <<< "$FW"; }
 fwon()    { fw '^Status: active' && fw '^Default: deny \(incoming\)'; }
 APP='( \([^#]*\))?'
-# порт $1/tcp открыт адресам $2, второй вариант - на карте $3
-to()      { fw "^$1(/tcp)?$APP +(ALLOW|LIMIT) IN +$2( |\$)" || { [ -n "${3:-}" ] && fw "^$1(/tcp)? on $3 +(ALLOW|LIMIT) IN +(Anywhere|$2)( |\$)"; }; }
+NET='(/(2[4-9]|3[0-2]))?'   # сеть не шире /24
+# порт $1/tcp открыт адресам $2, второй вариант - на карте $3. Годится и список портов, и адрес сервера $4 вместо any
+to()      { fw "^(${4:-any} )?([0-9]+,)*$1(,[0-9]+)*(/tcp)?$APP +(ALLOW|LIMIT) IN +$2( |\$)" || { [ -n "${3:-}" ] && fw "^$1(/tcp)? on $3 +(ALLOW|LIMIT) IN +(Anywhere|$2)( |\$)"; }; }
 # порт $1 открыт ещё кому-то, кроме адресов $2 и карт $3
-extra()   { grep -E "^([0-9,]+,)?$1(,[0-9,]+)?(/tcp|/udp)?( on [a-z0-9]+)?$APP +(ALLOW|LIMIT) IN " <<< "$FW" | grep -E ' IN ' | grep -vE " on ($3) " | grep -qvE " IN +($2)( |\$)"; }
+extra()   { grep -E "^([0-9.]+ )?([0-9,]+,)?$1(,[0-9,]+)?(/tcp|/udp)?( on [a-z0-9]+)?$APP +(ALLOW|LIMIT) IN " <<< "$FW" | grep -vE " on ($3) " | grep -qvE " IN +($2)( |\$)"; }
 grpdir()  { [ -n "$GRP" ] && [ "$(sudo stat -c %g "$DIR")" = "$GRP" ]; }
 rights()  { [[ "$(sudo stat -c %a "$DIR")" =~ ^2[0-7]70$ ]]; }
 EXP=$(sudo exportfs -s 2>/dev/null | awk -v d="$DIR" '$1 == d { sub(/^[^ ]+ +/, ""); print }')
 # клиенты офиса: сеть целиком, адрес или имя машины
-CLIENT='^(10\.20\.0\.[0-9]+(/[0-9]+)?|10\.20\.0\.0/255\.255\.255\.0|u-[13](\.office\.internal)?)\('
+CLIENT='^(10\.20\.0\.[0-9]+'"$NET"'|10\.20\.0\.0/255\.255\.255\.0|u-[13](\.office\.internal)?)\('
+# строки папки в файлах настроек: после перезагрузки сервер отдаст то, что записано в них
+EXF=$(sudo sh -c 'cat /etc/exports /etc/exports.d/*.exports 2>/dev/null' | grep -E "^[[:space:]]*\"?$DIR[\"[:space:]]")
 exp_ok()  { [ -n "$EXP" ] && ! grep -qvE "$CLIENT" <<< "$EXP" && ! grep -q no_root_squash <<< "$EXP" && grep -vE '^(10\.20\.0\.1|u-1[a-z.]*)\(' <<< "$EXP" | grep -qE '[(,]rw[,)]' &&
-  sudo sh -c 'cat /etc/exports /etc/exports.d/*.exports 2>/dev/null' | grep -qE "^[[:space:]]*\"?$DIR[\"[:space:]]"; }
+  [ -n "$EXF" ] && ! grep -qE 'no_root_squash|[[:space:]]\(|[[:space:]]\*' <<< "$EXF"; }
 nfs_on()  { systemctl -q is-enabled nfs-server && systemctl -q is-active nfs-server; }
 conf()    { testparm -sl --section-name=team --parameter-name="$1" 2>/dev/null; }
 noise()   { testparm -s 2>&1 | grep -qiE 'unknown parameter|ignoring'; }
 smb_on()  { systemctl -q is-active smbd && systemctl -q is-enabled smbd; }
-share()   { [ "$(conf path | sed 's|/*$||')" = "$DIR" ] && [ "$(conf 'read only')" = No ] && ! noise && smbclient -N -L //localhost 2>/dev/null | grep -qE '^[[:space:]]+team +Disk'; }
+share()   { [ "$(conf path | sed 's|/*$||')" = "$DIR" ] && [ "$(conf 'read only')" = No ] && [ "$(conf 'guest ok')" = No ] && ! noise && smbclient -N -L //localhost 2>/dev/null | grep -qiE '^[[:space:]]+team +Disk'; }
+# служба не упала сейчас и не упадёт после перезагрузки: она замаскирована или работает (у неё есть ключ)
+gss_ok()  { ! systemctl --failed --no-legend --plain | grep -qE '^(rpc|nfs)' && { [ "$(systemctl is-enabled rpc-svcgssd 2>/dev/null)" = masked ] || systemctl -q is-active rpc-svcgssd; }; }
 owner()   { [ "$(sudo stat -c %u "$DIR/$1")" = "$(id -u "$2")" ]; }
 
 # --- клиент: u-3 и u-1
@@ -55,15 +60,15 @@ if [ "$NODE" = u-3 ]; then
   sudo timeout 20 kinit -c "FILE:$KT" -kt /etc/krb5.keytab "host/$NODE.corp.internal" >/dev/null 2>&1 </dev/null || { sudo rm -f "$KT"; KT=
     echo "${Y}Сервер каталога не отвечает: пункты о правилах входа будут с ✗. u-4 включена? После включения подождите 2-3 минуты.${N}"; }
 fi
-hbac()    { ask hbactest --user "$1" --host u-2.corp.internal --service "$2" | grep -q "^Access granted: $3"; }
+hbac()    { ask hbactest --user "$1" --host "${4:-u-2}.corp.internal" --service "$2" | grep -q "^Access granted: $3"; }
 
 task 1 class u-2 "Папка и экспорт"
 chk "Папкой $DIR владеет группа staff из каталога" "ls -ldn: номер группы должен быть ${GRP:-как у getent group staff@corp.internal}. У местной staff номер 50" grpdir
 chk "Группа читает и пишет, остальные ничего, новые файлы получают группу папки" "sudo chmod 2770 $DIR" rights
-chk "Экспорт: офису на запись, больше никому, root с других машин не root" "sudo exportfs -v: 10.20.0.0/24, rw, root_squash, строки <world> нет. После правки /etc/exports - sudo exportfs -ra" exp_ok
+chk "Экспорт: офису на запись, больше никому, root с других машин не root" "sudo exportfs -v: 10.20.0.0/24, rw, root_squash, строки <world> нет. В /etc/exports то же самое. После правки - sudo exportfs -ra" exp_ok
 chk "Сервер NFS работает и включён" "sudo systemctl enable --now nfs-server" nfs_on
-chk "Порт 2049 открыт только офисной сети" "sudo ufw status verbose: 2049/tcp, адреса 10.20.0.0/24" eval 'fwon && to 2049 "10\.20\.0\.0/24" bond0 && ! extra 2049 "10\.20\.0\.[0-9/]+" bond0'
-chk "Упавших служб NFS нет" "systemctl --failed: Kerberos для NFS не настроен, rpc-svcgssd надо замаскировать" eval 'dpkg -s nfs-kernel-server && ! systemctl --failed --no-legend --plain | grep -qE "^(rpc|nfs)"'
+chk "Порт 2049 открыт только офисной сети" "sudo ufw status verbose: 2049/tcp, адреса 10.20.0.0/24" eval 'fwon && to 2049 "10\.20\.0\.0/24" bond0 "10\.20\.0\.12" && ! extra 2049 "10\.20\.0\.[0-9]+$NET" bond0'
+chk "Упавших служб NFS нет, и после перезагрузки не появится" "Kerberos для NFS не настроен: sudo systemctl mask rpc-svcgssd, потом sudo systemctl reset-failed" eval 'dpkg -s nfs-kernel-server && gss_ok'
 task 2 class u-3 "Клиент и root"
 chk "root.txt: root получил отказ, anna прочитала файл" "sudo ls и чтение от имени anna, вывод - в root.txt" order "$W/root.txt" 'cannot open .*Permission denied' '^plan'
 task 3 class u-3 "Имя и номер"
@@ -72,20 +77,20 @@ chk "numbers.txt: temp с номером ivan прочитал файл, на с
 chk "Учебные пользователи удалены" "sudo userdel temp, sudo userdel boris" eval 'has "$W/numbers.txt" temp && ! getent -s files passwd temp && ! getent -s files passwd boris'
 task 4 class u-3 "Папка подключается сама"
 chk "Строка в /etc/fstab не мешает загрузке" "Нужны nofail и x-systemd.automount, источник u-2.office.internal:$DIR. Проверка: findmnt --verify" fstab_ok
-chk "Ловушка на $MNT включена" "sudo systemctl daemon-reload, потом sudo systemctl restart remote-fs.target" eval '[ -n "$SRC" ] && auto_ok'
+chk "Ловушка на $MNT включена" "sudo systemctl daemon-reload, потом sudo systemctl restart remote-fs.target. Не помогло - папка подключена руками (findmnt $MNT: nfs4 без autofs): сначала sudo umount $MNT" eval '[ -n "$SRC" ] && auto_ok'
 chk "anna открывает $MNT и читает plan.txt" "Отказ: на u-2 sudo exportfs -v, ls -ldn, ufw. Ошибка Stale: sudo umount $MNT. Долго ждёт: включена ли u-2?" open_ok
 task 5 class u-2 "Samba"
-chk "Шара team отдаёт папку на запись, ошибок в smb.conf нет" "testparm -s: path, read only = no. Потом sudo systemctl reload smbd" share
+chk "Шара team отдаёт папку на запись, гостей не пускает, ошибок в smb.conf нет" "testparm -s: path, read only = no, строки guest ok нет. Потом sudo systemctl reload smbd" share
 chk "Сервер Samba работает и включён" "sudo systemctl enable --now smbd" smb_on
 chk "У anna есть пароль Samba" "sudo smbpasswd -a anna, список - sudo pdbedit -L" eval 'sudo pdbedit -L | grep -q "^anna:"'
-chk "Порт 445 открыт офису и служебной сети, порт 139 закрыт" "sudo ufw status verbose: 445/tcp с 10.20.0.0/24 и с 192.168.83.0/24" eval 'fwon && to 445 "10\.20\.0\.0/24" bond0 && to 445 "192\.168\.83\.(0/24|1)" eth0 && ! extra 445 "10\.20\.0\.[0-9/]+|192\.168\.83\.[0-9/]+" "bond0|eth0" && ! fw "^(139[/, ]|Samba )"'
+chk "Порт 445 открыт офису и служебной сети, порт 139 закрыт" "sudo ufw status verbose: 445/tcp с 10.20.0.0/24 и с 192.168.83.0/24" eval 'fwon && to 445 "10\.20\.0\.0/24" bond0 "10\.20\.0\.12" && to 445 "192\.168\.83\.(0/24|1)" eth0 "192\.168\.83\.12" && ! extra 445 "10\.20\.0\.[0-9]+$NET|192\.168\.83\.[0-9]+$NET" "bond0|eth0" && ! fw "^(139[/, ]|Samba )"'
 task 5 class u-3 "Samba"
 chk "В матрице занятия 10 появились новые порты u-2" "~/labs/10/matrix.txt: 192.168.83.12 22 445 и 10.20.0.12 445 2049 8080" eval 'has ~/labs/10/matrix.txt "^192\.168\.83\.12 22 445 *$" && has ~/labs/10/matrix.txt "^10\.20\.0\.12 445 2049 8080 *$"'
 task 6 class u-2 "Кого пускает Samba"
 chk "В журнале есть отказ каталога для anna" "Первый вход до правила HBAC: sudo journalctl -g 'pam_sss.samba'" eval 'sudo journalctl -o cat --no-pager -g "^pam_sss.samba:account.: Access denied for user anna"'
 chk "Файл pc.txt создан с ПК, владелец anna" "net use и Set-Content в PowerShell на ПК, пользователь anna" owner pc.txt anna
 task 6 class u-3 "Кого пускает Samba"
-chk "Сотрудникам открыта служба samba на u-2, но не SSH" "ipa hbacrule-find: своё правило для группы staff, машина u-2, служба samba" eval 'hbac ivan samba True && hbac anna samba True && hbac ivan sshd False'
+chk "Сотрудникам открыта служба samba на u-2, но не SSH и не другие машины" "ipa hbacrule-show staff-files: группа staff, машина u-2 (не все), служба samba" eval 'hbac ivan samba True && hbac anna samba True && hbac ivan sshd False && hbac ivan samba False u-3'
 chk "Уволенный oleg в каталоге по-прежнему отключён" "ipa user-disable oleg. Потом - правило для службы samba" eval 'hbac anna samba True && ask user-show oleg | grep -qi "account disabled: *true"'
 chk "smb.txt: сначала отказ каталога, потом список файлов" "smbclient до правила HBAC и после него" order "$W/smb.txt" 'session setup failed: NT_STATUS_ACCESS_DENIED' 'plan\.txt'
 task 7 class u-2 "Два слоя прав"
@@ -117,8 +122,8 @@ chk "Копия на месте старой папки, лишнего не о�
 task 13 home u-3 "Папку пересоздали"
 chk "stale.txt: старая ссылка не работает, после переподключения файл читается" "cat до umount и после" order "$W/stale.txt" '[Ss]tale' '^plan'
 task 14 home u-1 "Вторая машина"
-chk "Строка в /etc/fstab не мешает загрузке, ловушка включена" "nofail, x-systemd.automount, daemon-reload, restart remote-fs.target" eval 'fstab_ok && auto_ok'
-chk "anna читает папку, но не пишет" "Права задаёт сервер: на u-2 для 10.20.0.1 - ro, потом exportfs -ra" eval 'open_ok && ! can anna w "$MNT/"'
+chk "Строка в /etc/fstab не мешает загрузке, ловушка включена" "nofail, x-systemd.automount, daemon-reload, restart remote-fs.target. Подключали руками - сначала sudo umount $MNT" eval 'fstab_ok && auto_ok'
+chk "anna читает папку, но не пишет" "Папка не открывается - сначала пункт выше. Запись запрещает сервер: на u-2 для 10.20.0.1 - ro, потом exportfs -ra" eval 'open_ok && ! can anna w "$MNT/"'
 chk "ro.txt: запись отклонена" "touch от имени anna" has "$W/ro.txt" 'Read-only file system'
 task 14 home u-2 "Вторая машина"
 chk "Для 10.20.0.1 экспорт только на чтение" "В той же строке /etc/exports: 10.20.0.1(ro,...)" eval 'grep -E "^(10\.20\.0\.1|u-1[a-z.]*)\(" <<< "$EXP" | grep -qE "[(,]ro[,)]"'

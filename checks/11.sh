@@ -24,6 +24,8 @@ refused() { ask hbactest --user "$1" --host "$2.$DOM" --service "$3" | grep -q '
 locked()  { ask user-show "$1" --all | grep -qiE "Account disabled: *$2"; }
 # пароль, который задал администратор, просрочен сразу: время смены и срок совпадают
 ownpw()   { ask user-show "$1" --all --raw | awk 'tolower($1) == "krblastpwdchange:" { a = $2 } tolower($1) == "krbpasswordexpiration:" { b = $2 } END { exit !(a != "" && a != b) }'; }
+# правило allow_all выключено или удалено
+alloff()  { ask hbacrule-find | awk '/Rule name:/ { n = $3; k++ } /Enabled:/ && n == "allow_all" && $2 !~ /[Ff]alse|FALSE/ { bad = 1 } END { exit !(k && !bad) }'; }
 # есть правило входа для группы $1 на все машины
 everywhere() { local r; for r in $(ask hbacrule-find --hostcat=all --pkey-only | sed -n 's/^ *Rule name: //p'); do ask hbacrule-show "$r" | grep -qE "User Groups:.*\\b$1\\b" && return 0; done; return 1; }
 # пароль не вводим: заблокированному сервер отказывает раньше, чем спросит пароль
@@ -53,7 +55,7 @@ chk "Домашний каталог anna создан при входе" "Во�
 task 4 class u-3 "Первый вход"
 chk "anna входит по ключу на u-3 и на u-2" "Причину отказа ищите в журнале ssh на той машине, куда не пускает" eval 'key anna u-3 && key anna u-2'
 task 5 class u-3 "Кто куда может войти"
-chk "Правило allow_all выключено" "ipa hbacrule-find" eval 'R=$(ask hbacrule-find --enabled=true --pkey-only) && ! grep -q "Rule name: allow_all$" <<< "$R"'
+chk "Правило allow_all выключено" "ipa hbacrule-find" alloff
 chk "Администраторы входят на все машины" "ipa hbactest --user anna --host ... --service sshd" eval 'allowed anna u-2 sshd && allowed anna u-3 sshd && everywhere linuxadmins'
 chk "Сотрудник входит на u-3 и не входит на u-2" "ipa hbactest --user ivan --host ... --service sshd" eval 'allowed ivan u-3 sshd && refused ivan u-2 sshd'
 chk "hbac.txt: ответ каталога для oleg до проверки на деле" "ipa hbactest, цикл по двум машинам" eval 'has "$W/hbac.txt" "^Access granted: False" && has "$W/hbac.txt" "^Access granted: True"'

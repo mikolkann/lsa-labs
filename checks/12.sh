@@ -34,6 +34,8 @@ owner()   { [ "$(sudo stat -c %u "$DIR/$1")" = "$(id -u "$2")" ]; }
 
 # --- клиент: u-3 и u-1
 as()      { local u=$1; shift; sudo -n -u "$u" timeout -k 2 25 "$@"; }
+# может ли $1 читать или писать ($2 = r или w) файл $3. test из uutils смотрит только на биты прав, поэтому bash
+can()     { as "$1" bash -c '[ -'"$2"' "$0" ]' "$3"; }
 OPT=$(findmnt -sno OPTIONS "$MNT" 2>/dev/null)
 SRC=$(findmnt -sno SOURCE "$MNT" 2>/dev/null)
 fstab_ok() { [[ "$SRC" =~ ^(u-2\.office\.internal|10\.20\.0\.12):$DIR/?$ ]] && [[ ",$OPT," == *,nofail,* ]] && [[ ",$OPT," == *,x-systemd.automount,* ]]; }
@@ -85,12 +87,12 @@ task 7 class u-3 "Два слоя прав"
 chk "layers.txt: отказала шара, а NFS писал; отказала папка - не писал никто" "В обоих случаях - smbclient put и touch в $MNT" eval '[ "$(grep -c "NT_STATUS_ACCESS_DENIED opening remote file" "$W/layers.txt")" -ge 2 ] && order "$W/layers.txt" "^NFS: ok" "Permission denied"'
 task 8 class u-3 "Samba как диск"
 chk "owner.txt: файл ivan на сервере принадлежит anna" "Запись от имени ivan в /mnt/smb, потом список в $MNT" has "$W/owner.txt" ' anna +(staff|staff@corp\.internal) .*by-ivan'
-chk "Пароль не лежит открыто, временное подключение снято" "sudo umount /mnt/smb; файл с паролем удалить или закрыть: chmod 600" eval 'has "$W/owner.txt" by-ivan && ! findmnt -t cifs,smb3 && ! { sudo find /etc /root /home/localadmin -xdev -maxdepth 2 -name "*smb-anna*" -perm /077 | grep -q .; } && ! grep -qE "password=|pass=" /etc/fstab'
+chk "Пароль не лежит открыто, временное подключение снято" "sudo umount /mnt/smb; файл с паролем удалить или закрыть: chmod 600" eval 'has "$W/owner.txt" by-ivan && ! findmnt -rno TARGET -t cifs,smb3 | grep -q . && ! { sudo find /etc /root /home/localadmin -xdev -maxdepth 2 -name "*smb-anna*" -perm /077 | grep -q .; } && ! grep -qE "password=|pass=" /etc/fstab'
 task 9 class u-2 "Утро после коллеги"
 chk "Папка снова отдаётся по NFS" "Служба работает, а что она отдаёт? sudo exportfs -v" eval '[ -e "$MARK/12-9" ] && exp_ok'
 chk "Новые файлы снова получают группу папки, у старых она исправлена" "ls -ld: нужна буква s; чужая группа у файлов: sudo find $DIR ! -gid ${GRP:-НОМЕР}" eval '[ -e "$MARK/12-9" ] && grpdir && rights && ! sudo find "$DIR" ! -gid "$GRP" | grep -q .'
 task 9 class u-3 "Утро после коллеги"
-chk "ivan может править файл, который создала anna" "Кому принадлежит $MNT/report.txt? ls -l" eval 'as ivan test -s "$MNT/report.txt" && as ivan test -w "$MNT/report.txt"'
+chk "ivan может править файл, который создала anna" "Кому принадлежит $MNT/report.txt? ls -l" eval 'can ivan r "$MNT/report.txt" && can ivan w "$MNT/report.txt"'
 chk "В failures.md есть запись об отказе Samba при верном пароле" "Какой службы не хватало в каталоге? ~/labs/12/failures.md" note 'HBAC|hbac|[Сс]лужб.*[Ss]amba|[Ss]amba.*[Сс]лужб'
 chk "В failures.md есть запись о папке, которую не отдавал сервер" "Чего не было в выводе exportfs -v?" note '[Ee]xport|[Ээ]кспорт'
 chk "В failures.md есть запись о файле, который не мог править ivan" "Какой буквы не хватало в правах папки?" note 'setgid|[Ss]et-?[Gg][Ii][Dd]|SGID|g\+s|2770|[Бб]ит|[Бб]укв'
@@ -108,7 +110,7 @@ task 13 home u-3 "Папку пересоздали"
 chk "stale.txt: старая ссылка не работает, после переподключения файл читается" "cat до umount и после" order "$W/stale.txt" '[Ss]tale' '^plan'
 task 14 home u-1 "Вторая машина"
 chk "Строка в /etc/fstab не мешает загрузке, ловушка включена" "nofail, x-systemd.automount, daemon-reload, restart remote-fs.target" eval 'fstab_ok && auto_ok'
-chk "anna читает папку, но не пишет" "Права задаёт сервер: на u-2 для 10.20.0.1 - ro, потом exportfs -ra" eval 'as anna cat "$MNT/plan.txt" && ! as anna test -w "$MNT/"'
+chk "anna читает папку, но не пишет" "Права задаёт сервер: на u-2 для 10.20.0.1 - ro, потом exportfs -ra" eval 'as anna cat "$MNT/plan.txt" && ! can anna w "$MNT/"'
 chk "ro.txt: запись отклонена" "touch от имени anna" has "$W/ro.txt" 'Read-only file system'
 task 14 home u-2 "Вторая машина"
 chk "Для 10.20.0.1 экспорт только на чтение" "В той же строке /etc/exports: 10.20.0.1(ro,...)" eval 'exp_ok && grep -E "^(10\.20\.0\.1|u-1[a-z.]*)\(" <<< "$EXP" | grep -qE "[(,]ro[,)]"'

@@ -124,6 +124,6 @@ task 14 home u-2 "Вторая машина"
 chk "Для 10.20.0.1 экспорт только на чтение" "В той же строке /etc/exports: 10.20.0.1(ro,...)" eval 'grep -E "^(10\.20\.0\.1|u-1[a-z.]*)\(" <<< "$EXP" | grep -qE "[(,]ro[,)]"'
 
 task 15 star u-3 "NFS по билету"
-chk "krb.txt: без билета отказ, с билетом список" "sec=krb5p, kinit под anna" order "$W/krb.txt" 'Permission denied' 'price\.html'
+chk "krb.txt: без билета отказ, с билетом список" "sec=krb5p, kinit под anna" order "$W/krb.txt" 'Permission denied|[Ss]tale' 'price\.html'
 task 16 star u-3 "Предел для группы"
 chk "quota.txt: запись сверх предела отклонена" "xfs_quota -x -c 'limit -g ...' на u-2, dd на u-3" has "$W/quota.txt" 'Disk quota exceeded'

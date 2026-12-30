@@ -8,6 +8,8 @@ note()   { has "$W/failures.md" "$1"; }
 cards()  { local c; for c in "$@"; do [ -e "/sys/class/net/$c" ] || return 1; done; }
 addr()   { ip -4 -o addr show dev "$1" | grep -qF " $2 "; }
 own()    { sudo test -f "$OWN" && mode "$OWN" '600 root' && sudo netplan get "$1" | grep -qF "$2"; }
+# с занятия 9 адрес u-3 приходит по DHCP: тот же, но в файле стоит dhcp4: true
+ownip()  { own "$1.addresses" "$2" || { sudo test -f "$OWN" && mode "$OWN" '600 root' && sudo grep -qE '^[^#]*dhcp4: *(true|yes)' "$OWN" && [ "$(sudo netplan get "$1.dhcp4")" = true ]; }; }
 opt()    { local c; for c in "$@"; do [ "$(sudo netplan get "$c.optional")" = true ] || return 1; done; }
 plug()   { has "$W/link.txt" '^eth2 +DOWN .*NO-CARRIER' && has "$W/link.txt" 'Link detected: no' && grep -E '^eth2 +DOWN' "$W/link.txt" | grep -v NO-CARRIER | grep -qv ',UP'; }
 masks()  { has "$W/mask.txt" '^10\.20\.0\.1 via .* dev eth1' && has "$W/mask.txt" '^10\.20\.0\.1 dev eth2 '; }
@@ -33,7 +35,7 @@ task 4 class u-1 "Постоянный адрес"
 chk "Адрес 10.20.0.1/24 на eth2, записан в 60-office.yaml, права 600" "sudo netplan get, ls -l /etc/netplan" eval 'addr eth2 10.20.0.1/24 && own ethernets.eth2.addresses 10.20.0.1/24'
 chk "Загрузка не ждёт эту карту" "optional: true у eth2" opt ethernets.eth2
 task 4 class u-3 "Постоянный адрес"
-chk "Адрес 10.20.0.13/24 на eth2, записан в 60-office.yaml, права 600" "sudo netplan get, ls -l /etc/netplan" eval 'addr eth2 10.20.0.13/24 && own ethernets.eth2.addresses 10.20.0.13/24'
+chk "Адрес 10.20.0.13/24 на eth2, записан в 60-office.yaml, права 600" "sudo netplan get, ls -l /etc/netplan" eval 'addr eth2 10.20.0.13/24 && ownip ethernets.eth2 10.20.0.13/24'
 chk "Загрузка не ждёт эту карту" "optional: true у eth2" opt ethernets.eth2
 chk "u-1 отвечает по офисной сети" "ping 10.20.0.1" ping -c 1 -W 2 10.20.0.1
 task 5 class u-1 "Ошибка, которая откатится сама"

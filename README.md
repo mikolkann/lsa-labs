@@ -40,5 +40,6 @@ git clone https://github.com/mikolkann/lsa-labs.git ~/lsa-labs
 | 6 | [«Тормозит» и «нет места»](tasks/06.md) |
 | 7 | [Сеть сервера](tasks/07.md) |
 | 8 | [Сервер как шлюз](tasks/08.md) |
+| 9 | [DNS и DHCP](tasks/09.md) |
 
 Рассчитано на Ubuntu Server 26.04 и стенд курса.

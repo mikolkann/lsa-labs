@@ -12,6 +12,8 @@ MASQ='10\.20\.0\.0/24 oifname "?eth1"? masquerade'
 DNAT='tcp dport 8080 dnat to 10\.20\.0\.12'
 stop()   { systemctl cat nftables | awk -F= '/^ExecStop=/ { s = $2 } END { exit !(s !~ /flush ruleset/) }' && no saved 'flush ruleset'; }
 gate()   { sudo test -f "$OWN" && mode "$OWN" '600 root' && sudo netplan get "$1" | grep -qE 'via: "?10\.20\.0\.1"?$'; }
+# с занятия 9 маршрут u-3 приходит по DHCP вместе с адресом
+dgate()  { sudo test -f "$OWN" && mode "$OWN" '600 root' && [ "$(sudo netplan get "$1.dhcp4")" = true ] && ip route show default dev "${1##*.}" | grep -q 'via 10\.20\.0\.1 proto dhcp'; }
 via()    { ip route get 1.1.1.1 | grep -q "via 10.20.0.1 dev $1 "; }
 site()   { curl -fsS -m 6 --retry 2 -o /dev/null "$1"; }
 rebooted() { local up; has "$W/reboot.txt" 'ip_forward = 1' && has "$W/reboot.txt" "$MASQ" && has "$W/reboot.txt" "$DNAT" && up=$(date -d "$(head -n 1 "$W/reboot.txt")" +%s) && [ "$up" -gt "$(stat -c %Y /etc/sysctl.d/90-gateway.conf)" ]; }
@@ -32,7 +34,7 @@ task 4 class u-2 "Маршрут через шлюз"
 chk "Маршрут через 10.20.0.1 записан в 60-office.yaml и работает" "ip route get 1.1.1.1, sudo netplan get bonds" eval 'gate bonds.bond0 && via bond0'
 chk "Сайты открываются через шлюз" "ping 10.20.0.1, потом ping 1.1.1.1, потом curl" eval 'via bond0 && site https://example.org'
 task 4 class u-3 "Маршрут через шлюз"
-chk "Маршрут через 10.20.0.1 записан в 60-office.yaml и работает" "ip route get 1.1.1.1, sudo netplan get ethernets" eval 'gate ethernets.eth2 && via eth2'
+chk "Маршрут через 10.20.0.1 записан в 60-office.yaml и работает" "ip route get 1.1.1.1, sudo netplan get ethernets" eval '{ gate ethernets.eth2 || dgate ethernets.eth2; } && via eth2'
 chk "Сайты открываются через шлюз" "ping 10.20.0.1, потом ping 1.1.1.1, потом curl" eval 'via eth2 && site https://example.org'
 task 5 class u-1 "Проброс порта"
 chk "Порт 8080 проброшен на 10.20.0.12, правило есть и в файле" "цепочка prerouting в /etc/nftables.conf" eval 'rule "$DNAT" && saved "$DNAT"'

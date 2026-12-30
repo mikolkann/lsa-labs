@@ -30,10 +30,10 @@ chk "NAT записан в /etc/nftables.conf, служба nftables включ�
 chk "Служба не стирает чужие правила" "flush ruleset не должно быть ни в файле, ни в ExecStop: systemctl cat nftables" stop
 task 4 class u-2 "Маршрут через шлюз"
 chk "Маршрут через 10.20.0.1 записан в 60-office.yaml и работает" "ip route get 1.1.1.1, sudo netplan get bonds" eval 'gate bonds.bond0 && via bond0'
-chk "Сайты открываются" "ping 10.20.0.1, потом ping 1.1.1.1, потом curl" site https://example.org
+chk "Сайты открываются через шлюз" "ping 10.20.0.1, потом ping 1.1.1.1, потом curl" eval 'via bond0 && site https://example.org'
 task 4 class u-3 "Маршрут через шлюз"
 chk "Маршрут через 10.20.0.1 записан в 60-office.yaml и работает" "ip route get 1.1.1.1, sudo netplan get ethernets" eval 'gate ethernets.eth2 && via eth2'
-chk "Сайты открываются" "ping 10.20.0.1, потом ping 1.1.1.1, потом curl" site https://example.org
+chk "Сайты открываются через шлюз" "ping 10.20.0.1, потом ping 1.1.1.1, потом curl" eval 'via eth2 && site https://example.org'
 task 5 class u-1 "Проброс порта"
 chk "Порт 8080 проброшен на 10.20.0.12, правило есть и в файле" "цепочка prerouting в /etc/nftables.conf" eval 'rule "$DNAT" && saved "$DNAT"'
 chk "Ответ возвращается через шлюз" "masquerade для проброшенных соединений" eval 'rule "ct status dnat masquerade" && saved "ct status dnat masquerade"'
@@ -48,7 +48,7 @@ chk "Лишнего правила на порту 8082 больше нет" "su
 task 7 class u-3 "Открыт, закрыт, молчит"
 chk "ports.txt: три порта, три разных ответа" "nc -zv -w 3 на 8080, 8081 и 8082" eval 'has "$W/ports.txt" " 8080 port .*succeeded" && has "$W/ports.txt" "port 8081 .*refused" && has "$W/ports.txt" "port 8082 .*timed out"'
 task 8 class u-1 "Звёздочки - ещё не потери"
-chk "Шлюз снова отвечает на mtr" "break.sh 8 off" eval '[ ! -e "$MARK/08-8" ] && ! sudo nft list ruleset | grep -q time-exceeded'
+chk "Шлюз снова отвечает на mtr" "break.sh 8 off" eval '[ -e "$MARK/08-8" ] && ! sudo nft list ruleset | grep -q time-exceeded'
 task 8 class u-3 "Звёздочки - ещё не потери"
 chk "mtr.txt: первый шаг молчит, а до 1.1.1.1 пакеты доходят" "mtr -rn после break.sh 8" eval 'has "$W/mtr.txt" "1\.\|-- \?\?\? +100" && awk "\$2 == \"1.1.1.1\" && \$3 + 0 < 100 { f = 1 } END { exit !f }" "$W/mtr.txt"'
 task 9 class u-1 "Авария на шлюзе"

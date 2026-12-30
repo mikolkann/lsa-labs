@@ -26,7 +26,7 @@ case "$N$OFF" in
      nft 'destroy table ip lab08; table ip lab08 { chain output { type filter hook output priority filter; icmp type time-exceeded drop; }; }'
      mark; echo "Готово. Посмотрите путь с u-3 ещё раз." ;;
   8off) node u-1
-     nft destroy table ip lab08; rm -f "$MARK/08-8"; echo "Убрано." ;;
+     nft destroy table ip lab08; echo "Убрано." ;;
   9) node u-1
      grep -q 'dnat to 10\.20\.0\.12' "$NFT" || { echo "Сначала сделайте задания 4-6: нет проброса в $NFT" >&2; exit 1; }
      sed -i 's/dnat to 10\.20\.0\.12\b/dnat to 10.20.0.21/' "$NFT"

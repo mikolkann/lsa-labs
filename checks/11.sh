@@ -26,6 +26,8 @@ locked()  { ask user-show "$1" --all | grep -qiE "Account disabled: *$2"; }
 ownpw()   { ask user-show "$1" --all --raw | awk 'tolower($1) == "krblastpwdchange:" { a = $2 } tolower($1) == "krbpasswordexpiration:" { b = $2 } END { exit !(a != "" && a != b) }'; }
 # есть правило входа для группы $1 на все машины
 everywhere() { local r; for r in $(ask hbacrule-find --hostcat=all --pkey-only | sed -n 's/^ *Rule name: //p'); do ask hbacrule-show "$r" | grep -qE "User Groups:.*\\b$1\\b" && return 0; done; return 1; }
+# пароль не вводим: заблокированному сервер отказывает раньше, чем спросит пароль
+unlocked() { local o; o=$(LC_ALL=C timeout 20 kinit -c "FILE:/tmp/lsa11.none.$$" "$1" 2>&1 < /dev/null); ! grep -q revoked <<< "$o" && grep -qi password <<< "$o"; }
 in_grp()  { id -nG "$1" 2>/dev/null | grep -qw -- "$2"; }
 key()     { [ "$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o GSSAPIAuthentication=no -i ~/.ssh/"$1"_ed25519 "$1@$2" hostname -s)" = "$2" ]; }
 # в файле $1 строка с $2 раньше строки с $3
@@ -51,7 +53,7 @@ chk "Домашний каталог anna создан при входе" "Во�
 task 4 class u-3 "Первый вход"
 chk "anna входит по ключу на u-3 и на u-2" "Причину отказа ищите в журнале ssh на той машине, куда не пускает" eval 'key anna u-3 && key anna u-2'
 task 5 class u-3 "Кто куда может войти"
-chk "Правило allow_all выключено" "ipa hbacrule-find" eval 'ask hbacrule-show allow_all | grep -qiE "Enabled: *False"'
+chk "Правило allow_all выключено" "ipa hbacrule-find" eval 'R=$(ask hbacrule-find --enabled=true --pkey-only) && ! grep -q "Rule name: allow_all$" <<< "$R"'
 chk "Администраторы входят на все машины" "ipa hbactest --user anna --host ... --service sshd" eval 'allowed anna u-2 sshd && allowed anna u-3 sshd && everywhere linuxadmins'
 chk "Сотрудник входит на u-3 и не входит на u-2" "ipa hbactest --user ivan --host ... --service sshd" eval 'allowed ivan u-3 sshd && refused ivan u-2 sshd'
 chk "hbac.txt: ответ каталога для oleg до проверки на деле" "ipa hbactest, цикл по двум машинам" eval 'has "$W/hbac.txt" "^Access granted: False" && has "$W/hbac.txt" "^Access granted: True"'
@@ -82,10 +84,10 @@ task 11 home u-3 "Часы разошлись"
 chk "skew.txt: по билету отказ, по ключу вход, потом входит и билет" "ssh по полному имени и ssh -i до и после исправления часов" eval 'order "$W/skew.txt" "Permission denied" "UTC 20" && [ "$(grep -c "UTC 20" "$W/skew.txt")" -ge 2 ]'
 task 12 home u-3 "Пароль, который не подходит"
 chk "lock.txt: сначала неверный пароль, потом блокировка" "семь неверных попыток kinit подряд" eval 'order "$W/lock.txt" "Password incorrect" "have been revoked"'
-chk "anna снова может получить билет" "ipa user-unlock" eval 'has "$W/lock.txt" revoked && ask user-status anna | grep -qE "Failed logins: *0"'
+chk "anna снова может получить билет" "ipa user-unlock" eval 'has "$W/lock.txt" revoked && unlocked anna'
 task 13 home u-2 "Кто сказал «нет»"
 chk "denied.txt: SSSD называет правила HBAC" "sssctl debug-level 6 и sssctl user-checks" has "$W/denied.txt" 'denied by HBAC rules'
-chk "Подробный журнал выключен" "sudo sssctl debug-level 0x0070" eval 'has "$W/denied.txt" HBAC && ! sudo sssctl debug-level | grep -qE "0x0?[1-9a-f]{1}[0-9a-f]{2}[0-9a-f]*$"'
+chk "Подробный журнал выключен" "sudo sssctl debug-level 0x0070" eval 'has "$W/denied.txt" HBAC && D=$(sudo sssctl debug-level) && grep -q "0x" <<< "$D" && ! <<< "$D" grep -qE "0x0?[1-9a-f]{1}[0-9a-f]{2}[0-9a-f]*$"'
 task 14 home u-1 "Третья машина"
 chk "u-1 спрашивает corp.internal у своего BIND, остальное - как раньше" "netplan: nameservers у eth2, домены с ~" eval 'resolvectl domain eth2 | grep -qF "~corp.internal" && resolvectl dns eth2 | grep -qF 10.20.0.1 && ! resolvectl domain eth2 | grep -qE "~\.( |$)"'
 chk "Полное имя машины - $FQDN" "Своя строка в /etc/hosts: полное имя первым" fqdn

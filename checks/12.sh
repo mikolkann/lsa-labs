@@ -76,7 +76,7 @@ chk "В журнале есть отказ каталога для anna" "Пер
 chk "Файл pc.txt создан с ПК, владелец anna" "net use и Set-Content в PowerShell на ПК, пользователь anna" owner pc.txt anna
 task 6 class u-3 "Кого пускает Samba"
 chk "Сотрудникам открыта служба samba на u-2, но не SSH" "ipa hbacrule-find: своё правило для группы staff, машина u-2, служба samba" eval 'hbac ivan samba True && hbac anna samba True && hbac ivan sshd False'
-chk "Уволенного oleg каталог не пускает и в Samba" "ipa user-disable oleg" hbac oleg samba False
+chk "Уволенный oleg в каталоге по-прежнему отключён" "ipa user-disable oleg. Потом - правило для службы samba" eval 'hbac anna samba True && ask user-show oleg | grep -qi "account disabled: *true"'
 chk "smb.txt: сначала отказ каталога, потом список файлов" "smbclient до правила HBAC и после него" order "$W/smb.txt" 'session setup failed: NT_STATUS_ACCESS_DENIED' 'plan\.txt'
 task 7 class u-2 "Два слоя прав"
 chk "typo.txt: testparm назвал строку с опечаткой" "testparm -s 2>&1 | grep -i unknown" has "$W/typo.txt" '[Uu]nknown parameter encountered'

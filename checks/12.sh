@@ -37,8 +37,10 @@ owner()   { [ "$(sudo stat -c %u "$DIR/$1")" = "$(id -u "$2")" ]; }
 as()      { local u=$1; shift; sudo -n -u "$u" timeout -k 2 25 "$@"; }
 # может ли $1 читать или писать ($2 = r или w) файл $3. test из uutils смотрит только на биты прав, поэтому bash
 can()     { as "$1" bash -c '[ -'"$2"' "$0" ]' "$3"; }
-OPT=$(findmnt -sno OPTIONS "$MNT" 2>/dev/null)
-SRC=$(findmnt -sno SOURCE "$MNT" 2>/dev/null)
+# читаем файл сами: findmnt повиснет, если папка подключена, а сервер выключен
+field()   { awk -v m="$MNT" -v f="$1" '$1 !~ /^#/ && $2 ~ "^" m "/?$" { print $f; exit }' /etc/fstab; }
+OPT=$(field 4)
+SRC=$(field 1)
 fstab_ok() { [[ "$SRC" =~ ^(u-2\.office\.internal|10\.20\.0\.12):$DIR/?$ ]] && [[ ",$OPT," == *,nofail,* ]] && [[ ",$OPT," == *,x-systemd.automount,* ]]; }
 auto_ok()  { systemctl -q is-active srv-team.automount && [ "$(systemctl show srv-team.automount -p NeedDaemonReload --value)" = no ]; }
 

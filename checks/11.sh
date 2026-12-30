@@ -18,7 +18,10 @@ fresh()   { local f t r
   t=$(date -d "$(systemctl show ssh -p ActiveEnterTimestamp --value)" +%s) || return
   r=$(systemctl show ssh -p ExecReload | sed -n '/kill/s/.*start_time=\[\([^]]*\)\].*/\1/p')
   { [ -n "$r" ] && [ "$r" != n/a ] && r=$(date -d "$r" +%s); } || r=0
-  [ "$t" -ge "$f" ] || [ "$r" -ge "$f" ]; }
+  [ "$t" -lt "$f" ] && [ "$r" -lt "$f" ] || return 0
+  # время reload systemd забывает после любого daemon-reload (systemctl disable, apt) - тогда спрашиваем журнал sshd
+  r=$(sudo journalctl -u ssh -b --no-pager -o short-unix -g '^Received SIGHUP' | awk '{ sub(/\..*/, "", $1); r = $1 } END { print r + 0 }')
+  [ "$r" -ge "$f" ]; }
 ticket()  { eff 'gssapiauthentication yes' && { eff 'gssapistrictacceptorcheck no' || [ "$(hostname)" = "$FQDN" ]; } && fresh; }
 # упавших частей SSSD нет, и включённый сокет работает: иначе он упадёт при следующей загрузке
 sockets() { local u; [ -z "$(systemctl --failed --no-legend --plain | grep sssd)" ] || return

@@ -12,7 +12,8 @@ APP='( \([^#]*\))?'                                                    # ufw all
 to()     { local p=$1; [[ $p != */tcp ]] || p="${p%/tcp}(/tcp)?"; fw "^$p$APP +(ALLOW|LIMIT) IN +$2( |\$)" || { [ -n "${3:-}" ] && fw "^$p on $3 +(ALLOW|LIMIT) IN +Anywhere"; }; }
 # порт $1 открыт на всех картах ещё кому-то, кроме адресов $2
 extra()  { grep -E "^$1(/tcp|/udp)?$APP +(ALLOW|LIMIT) IN " <<< "$FW" | grep -qvE " IN +($2)( |\$)"; }
-ssh_ok() { on && to 22/tcp '192\.168\.83\.0/24' eth0 && ! extra 22 '192\.168\.83\.[0-9/]+'; }
+VPN='10\.13\.0\.(0/(2[4-9]|3[0-2])|2(/32)?)'                             # туннель WireGuard, с занятия 13
+ssh_ok() { on && to 22/tcp '192\.168\.83\.0/24' eth0 && ! extra 22 "192\.168\.83\.[0-9/]+|$VPN"; }
 zbx_ok() { on && to 10050/tcp '192\.168\.83\.14' && ! extra 10050 '192\.168\.83\.14'; }
 eff()    { sudo sshd -T | grep -qix "$1"; }
 # спрашиваем сам sshd, какие способы входа он предлагает: так видно, перечитал ли он настройки
@@ -40,13 +41,13 @@ chk "ufw включён, вход по SSH только из 192.168.83.0/24" "s
 chk "Zabbix по-прежнему видит u-3" "Порт 10050, адрес 192.168.83.14" zbx_ok
 task 4 class u-2 "Файрвол на u-2"
 chk "ufw включён, вход по SSH только из 192.168.83.0/24" "sudo ufw status verbose" ssh_ok
-chk "Сайт открыт офису и только ему" "Порт 8080, сеть 10.20.0.0/24" eval 'on && to 8080/tcp "10\.20\.0\.0/24" bond0 && ! extra 8080 "10\.20\.0\.[0-9/]+"'
+chk "Сайт открыт офису и только ему" "Порт 8080, сеть 10.20.0.0/24" eval 'on && to 8080/tcp "10\.20\.0\.0/24" bond0 && ! extra 8080 "10\.20\.0\.[0-9/]+|$VPN"'
 chk "blocked.txt: файрвол не пускал Zabbix, теперь пускает" "sudo journalctl -k -g 'UFW BLOCK'" eval 'has "$W/blocked.txt" "SRC=192\.168\.83\.14 .*DPT=10050" && zbx_ok'
 task 4 class u-3 "Файрвол на u-2"
 chk "after.txt: сайт u-2 открыт в офисной сети и закрыт в служебной" "nmap по двум адресам u-2" eval 'has "$W/after.txt" "^8080/tcp +open" && has "$W/after.txt" "^8080/tcp +filtered" && has "$W/after.txt" "^22/tcp +filtered"'
 task 5 class u-1 "Файрвол на шлюзе"
 chk "ufw включён, вход по SSH только из 192.168.83.0/24" "sudo ufw status verbose" ssh_ok
-chk "DNS открыт офису и Zabbix, но не всем" "Порт 53: карта eth2 и адрес 192.168.83.14" eval 'on && { fw "^53 on eth2 +ALLOW IN" || to 53 "10\.20\.0\.0/24"; } && { to 53/tcp "192\.168\.83\.14" || to 53 "192\.168\.83\.14"; } && ! extra 53 "192\.168\.83\.14|10\.20\.0\.0/24"'
+chk "DNS открыт офису и Zabbix, но не всем" "Порт 53: карта eth2 и адрес 192.168.83.14" eval 'on && { fw "^53 on eth2 +ALLOW IN" || to 53 "10\.20\.0\.0/24"; } && { to 53/tcp "192\.168\.83\.14" || to 53 "192\.168\.83\.14"; } && ! extra 53 "192\.168\.83\.14|10\.20\.0\.0/24|$VPN"'
 chk "Zabbix по-прежнему видит u-1" "Порт 10050, адрес 192.168.83.14" zbx_ok
 chk "Чужие пакеты пересылаются только в двух случаях" "ufw route: из офиса в интернет и к сайту на 10.20.0.12" eval 'on && fw "^Anywhere on eth1 +ALLOW FWD +(Anywhere|10\.20\.0\.0/24) on eth2" && fw "^10\.20\.0\.12 8080/tcp( on eth2)? +ALLOW FWD +Anywhere on eth0" && ! fw "allow \(routed\)"'
 chk "NAT цел" "sudo nft list table ip office" eval 'on && sudo nft list table ip office | grep -q "dnat to 10\.20\.0\.12" && sudo nft list table ip office | grep -q "oifname \"eth1\" masquerade"'

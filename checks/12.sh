@@ -23,11 +23,13 @@ extra()   { grep -E "^([0-9.]+ )?([0-9,]+,)?$1(,[0-9,]+)?(/tcp|/udp)?( on [a-z0-
 grpdir()  { [ -n "$GRP" ] && [ "$(sudo stat -c %g "$DIR")" = "$GRP" ]; }
 rights()  { [[ "$(sudo stat -c %a "$DIR")" =~ ^2[0-7]70$ ]]; }
 EXP=$(sudo exportfs -s 2>/dev/null | awk -v d="$DIR" '$1 == d { sub(/^[^ ]+ +/, ""); print }')
+# с занятия 13 папку открывают и через туннель WireGuard
+VPN='10\.13\.0\.(0/(2[4-9]|3[0-2])|2(/32)?)'
 # клиенты офиса: сеть целиком, адрес или имя машины
-CLIENT='^(10\.20\.0\.[0-9]+'"$NET"'|10\.20\.0\.0/255\.255\.255\.0|u-[13](\.office\.internal)?)\('
+CLIENT='^('"$VPN"'|10\.20\.0\.[0-9]+'"$NET"'|10\.20\.0\.0/255\.255\.255\.0|u-[13](\.office\.internal)?)\('
 # строки папки в файлах настроек: после перезагрузки сервер отдаст то, что записано в них
 EXF=$(sudo sh -c 'cat /etc/exports /etc/exports.d/*.exports 2>/dev/null' | grep -E "^[[:space:]]*\"?$DIR[\"[:space:]]")
-exp_ok()  { [ -n "$EXP" ] && ! grep -qvE "$CLIENT" <<< "$EXP" && ! grep -q no_root_squash <<< "$EXP" && grep -vE '^(10\.20\.0\.1|u-1[a-z.]*)\(' <<< "$EXP" | grep -qE '[(,]rw[,)]' &&
+exp_ok()  { [ -n "$EXP" ] && ! grep -qvE "$CLIENT" <<< "$EXP" && ! grep -q no_root_squash <<< "$EXP" && grep -vE '^(10\.20\.0\.1|10\.13\.0\..*|u-1[a-z.]*)\(' <<< "$EXP" | grep -qE '[(,]rw[,)]' &&
   [ -n "$EXF" ] && ! grep -qE 'no_root_squash|[[:space:]]\(|[[:space:]]\*' <<< "$EXF"; }
 nfs_on()  { systemctl -q is-enabled nfs-server && systemctl -q is-active nfs-server; }
 conf()    { testparm -sl --section-name=team --parameter-name="$1" 2>/dev/null; }
@@ -67,7 +69,7 @@ chk "Папкой $DIR владеет группа staff из каталога" 
 chk "Группа читает и пишет, остальные ничего, новые файлы получают группу папки" "sudo chmod 2770 $DIR" rights
 chk "Экспорт: офису на запись, больше никому, root с других машин не root" "sudo exportfs -v: 10.20.0.0/24, rw, root_squash, строки <world> нет. В /etc/exports то же самое. После правки - sudo exportfs -ra" exp_ok
 chk "Сервер NFS работает и включён" "sudo systemctl enable --now nfs-server" nfs_on
-chk "Порт 2049 открыт только офисной сети" "sudo ufw status verbose: 2049/tcp, адреса 10.20.0.0/24" eval 'fwon && to 2049 "10\.20\.0\.0/24" bond0 "10\.20\.0\.12" && ! extra 2049 "10\.20\.0\.[0-9]+$NET" bond0'
+chk "Порт 2049 открыт только офисной сети" "sudo ufw status verbose: 2049/tcp, адреса 10.20.0.0/24" eval 'fwon && to 2049 "10\.20\.0\.0/24" bond0 "10\.20\.0\.12" && ! extra 2049 "10\.20\.0\.[0-9]+$NET|$VPN" bond0'
 chk "Упавших служб NFS нет, и после перезагрузки не появится" "Kerberos для NFS не настроен: sudo systemctl mask rpc-svcgssd, потом sudo systemctl reset-failed" eval 'dpkg -s nfs-kernel-server && gss_ok'
 task 2 class u-3 "Клиент и root"
 chk "root.txt: root получил отказ, anna прочитала файл" "sudo ls и чтение от имени anna, вывод - в root.txt" order "$W/root.txt" 'cannot open .*Permission denied' '^plan'

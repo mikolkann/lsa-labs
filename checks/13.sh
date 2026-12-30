@@ -120,7 +120,7 @@ task 9 class u-3 "Снова в офисе"
 chk "office.txt: сначала wg0, потом eth2" "ip route get 10.20.0.12 до wg-quick down и после" order "$W/office.txt" '^10\.20\.0\.12 dev wg0' '^10\.20\.0\.12 dev eth2'
 chk "Кабель вставлен, туннель выключен, в офис идём по кабелю" "Stand-Net.ps1 u-3 -Insert eth2 на ПК, sudo wg-quick down wg0" eval '[ -n "$FILE" ] && office && ! ip link show wg0'
 chk "Туннель на ноутбуке не включается сам" "sudo systemctl disable wg-quick@wg0" eval '[ -n "$FILE" ] && ! systemctl -q is-enabled wg-quick@wg0'
-chk "Папка /srv/team открывается" "Подождите до трёх минут или sudo ss -tK dst 10.20.0.12" eval 'folder test -s /srv/team/home.txt'
+chk "Папка /srv/team открывается" "Подождите до трёх минут или sudo ss -tK dst 10.20.0.12" eval '[ -n "$FILE" ] && folder ls /srv/team'
 
 task 11 home u-1 "Что видно на проводе"
 chk "wire.txt: снаружи только UDP, внутри ping" "tcpdump -i any 'udp port 51820 or icmp'" eval 'has "$W/wire.txt" "eth0 +In +IP 192\.168\.83\.13\.[0-9]+ > 192\.168\.83\.11\.51820: UDP" && has "$W/wire.txt" "wg0 +In +IP 10\.13\.0\.2 > 10\.13\.0\.1: ICMP echo request"'

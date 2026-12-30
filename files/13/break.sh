@@ -31,10 +31,10 @@ network:
           via: 192.168.83.1
 Y
      )
-     netplan apply
+     netplan apply 2> /dev/null
      mkdir -p "$MARK"; date +%s > "$MARK/13-8"
      echo "Готово. Коллега помог с VPN и ушёл домой." ;;
-  u-2off) rm -f "$PLAN" "$MARK/13-8"; netplan apply
+  u-2off) rm -f "$PLAN" "$MARK/13-8"; netplan apply 2> /dev/null
      echo "Убрано." ;;
   *) echo "Эти поломки - для u-1 и u-2, а вы на $(hostname -s)" >&2; exit 1 ;;
 esac

@@ -48,7 +48,7 @@ task 6 class u-2 "Порт занят"
 chk "Служба падала из-за занятого порта" "Займите порт 8080 во втором окне: шаг 6.1" jr office-web 'Address already in use'
 chk "Сейчас office-web работает" "Кто держит порт: sudo ss -tlnp" systemctl is-active office-web
 task 6 class u-3 "Запись о занятом порте"
-chk "В failures.md есть запись о порте" "Что написала сама программа?" has "$W/failures.md" 'порт|Address already|8080'
+chk "В failures.md есть запись о порте" "Что написала сама программа?" has "$W/failures.md" '[Пп]орт|Address already|8080'
 task 7 class u-2 "Скрипт проверки"
 chk "office-check говорит, что всё в порядке" "Запустите office-check: он назовёт проблему" office-check
 chk "office-check видит проблему и возвращает код 1" "Проверьте с порогом 1: office-check 1; echo \$?" sees

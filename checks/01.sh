@@ -8,7 +8,7 @@ same()    { # разница пустая И rsync сработал: при ош
   d=$(rsync -rcn --delete --out-format=%n -e "ssh -o BatchMode=yes -o ConnectTimeout=5 -i $key" "$W/site/" localadmin@u-2:site/) && [ -z "$d" ]
 }
 duty_rule() { sudo cat /etc/sudoers.d/duty | grep -v '^#' | grep -q 'systemctl restart cron'; }
-narrow()  { sudo test -s /etc/sudoers.d/duty && ! sudo grep -v '^#' /etc/sudoers.d/duty | grep -qE '\*|NOPASSWD|\) *(NOPASSWD: *)?ALL'; }
+narrow()  { sudo test -s /etc/sudoers.d/duty && ! sudo grep -v '^#' /etc/sudoers.d/duty | grep -qE '\*|NOPASSWD|\) *(NOPASSWD: *)?ALL|ALL *$'; }
 eff()     { sudo sshd -T | grep -qix "$1"; }
 applied() { # служба перечитала настройки после последней правки файла
   local f; f=$(stat -c %Y /etc/ssh/sshd_config.d/10-lsa.conf) || return
@@ -53,7 +53,7 @@ task 13 home u-1 "Ключ перестал работать"
 chk "В журнале есть отказ из-за прав" "Сначала сломайте: шаг 13.1" bash -c 'sudo journalctl -u "ssh*" --no-pager | grep -q "bad ownership or modes"'
 chk "Права на ~/.ssh снова 700" "sshd не верит каталогу, в который пишут все" mode "$HOME/.ssh" "700 localadmin"
 task 13 home u-3 "Запись о поломке"
-chk "В failures.md есть запись о правах" "Что написал sshd в журнал?" has "$W/failures.md" '777|700|прав|modes'
+chk "В failures.md есть запись о правах" "Что написал sshd в журнал?" has "$W/failures.md" '777|700|(^|[^с])[Пп]рав|modes'
 task 14 home u-2 "tmux"
 chk "Программа доработала до конца без вас" "В tmux.log должно быть 60 строк" bash -c '[ "$(wc -l < ~/labs/01/tmux.log)" -ge 60 ]'
 task 16 star u-3 "Ключ с паролем"

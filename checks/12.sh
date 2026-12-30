@@ -25,11 +25,12 @@ EXP=$(sudo exportfs -s 2>/dev/null | awk -v d="$DIR" '$1 == d { sub(/^[^ ]+ +/, 
 # клиенты офиса: сеть целиком, адрес или имя машины
 CLIENT='^(10\.20\.0\.[0-9]+(/[0-9]+)?|10\.20\.0\.0/255\.255\.255\.0|u-[13](\.office\.internal)?)\('
 exp_ok()  { [ -n "$EXP" ] && ! grep -qvE "$CLIENT" <<< "$EXP" && ! grep -q no_root_squash <<< "$EXP" && grep -vE '^(10\.20\.0\.1|u-1[a-z.]*)\(' <<< "$EXP" | grep -qE '[(,]rw[,)]' &&
-  sudo sh -c 'cat /etc/exports /etc/exports.d/*.exports 2>/dev/null' | grep -qE "^[[:space:]]*\"?$DIR[\"[:space:]]" && systemctl -q is-enabled nfs-server && systemctl -q is-active nfs-server; }
+  sudo sh -c 'cat /etc/exports /etc/exports.d/*.exports 2>/dev/null' | grep -qE "^[[:space:]]*\"?$DIR[\"[:space:]]"; }
+nfs_on()  { systemctl -q is-enabled nfs-server && systemctl -q is-active nfs-server; }
 conf()    { testparm -sl --section-name=team --parameter-name="$1" 2>/dev/null; }
 noise()   { testparm -s 2>&1 | grep -qiE 'unknown parameter|ignoring'; }
 smb_on()  { systemctl -q is-active smbd && systemctl -q is-enabled smbd; }
-share()   { [ "$(conf path | sed 's|/*$||')" = "$DIR" ] && [ "$(conf 'read only')" = No ] && ! noise && smb_on && smbclient -N -L //localhost 2>/dev/null | grep -qE '^[[:space:]]+team +Disk'; }
+share()   { [ "$(conf path | sed 's|/*$||')" = "$DIR" ] && [ "$(conf 'read only')" = No ] && ! noise && smbclient -N -L //localhost 2>/dev/null | grep -qE '^[[:space:]]+team +Disk'; }
 owner()   { [ "$(sudo stat -c %u "$DIR/$1")" = "$(id -u "$2")" ]; }
 
 # --- клиент: u-3 и u-1
@@ -40,6 +41,9 @@ OPT=$(findmnt -sno OPTIONS "$MNT" 2>/dev/null)
 SRC=$(findmnt -sno SOURCE "$MNT" 2>/dev/null)
 fstab_ok() { [[ "$SRC" =~ ^(u-2\.office\.internal|10\.20\.0\.12):$DIR/?$ ]] && [[ ",$OPT," == *,nofail,* ]] && [[ ",$OPT," == *,x-systemd.automount,* ]]; }
 auto_ok()  { systemctl -q is-active srv-team.automount && [ "$(systemctl show srv-team.automount -p NeedDaemonReload --value)" = no ]; }
+
+# открывается ли папка: спрашиваем один раз, выключенный сервер отвечает долго
+open_ok()  { [ -n "${UP:-}" ] || { UP=no; [ -n "$SRC" ] && as anna grep -q plan "$MNT/plan.txt" 2>/dev/null && UP=yes; }; [ "$UP" = yes ]; }
 
 # --- каталог: спрашиваем билетом машины
 KT=; trap '[ -z "$KT" ] || sudo rm -f "$KT"' EXIT
@@ -54,7 +58,8 @@ hbac()    { ask hbactest --user "$1" --host u-2.corp.internal --service "$2" | g
 task 1 class u-2 "Папка и экспорт"
 chk "Папкой $DIR владеет группа staff из каталога" "ls -ldn: номер группы должен быть ${GRP:-как у getent group staff@corp.internal}. У местной staff номер 50" grpdir
 chk "Группа читает и пишет, остальные ничего, новые файлы получают группу папки" "sudo chmod 2770 $DIR" rights
-chk "Экспорт: офису на запись, больше никому, root с других машин не root" "sudo exportfs -v: одна сеть 10.20.0.0/24, rw, root_squash. После правки /etc/exports - sudo exportfs -ra" exp_ok
+chk "Экспорт: офису на запись, больше никому, root с других машин не root" "sudo exportfs -v: 10.20.0.0/24, rw, root_squash, строки <world> нет. После правки /etc/exports - sudo exportfs -ra" exp_ok
+chk "Сервер NFS работает и включён" "sudo systemctl enable --now nfs-server" nfs_on
 chk "Порт 2049 открыт только офисной сети" "sudo ufw status verbose: 2049/tcp, адреса 10.20.0.0/24" eval 'fwon && to 2049 "10\.20\.0\.0/24" bond0 && ! extra 2049 "10\.20\.0\.[0-9/]+" bond0'
 chk "Упавших служб NFS нет" "systemctl --failed: Kerberos для NFS не настроен, rpc-svcgssd надо замаскировать" eval 'dpkg -s nfs-kernel-server && ! systemctl --failed --no-legend --plain | grep -qE "^(rpc|nfs)"'
 task 2 class u-3 "Клиент и root"
@@ -65,10 +70,11 @@ chk "numbers.txt: temp с номером ivan прочитал файл, на с
 chk "Учебные пользователи удалены" "sudo userdel temp, sudo userdel boris" eval 'has "$W/numbers.txt" temp && ! getent -s files passwd temp && ! getent -s files passwd boris'
 task 4 class u-3 "Папка подключается сама"
 chk "Строка в /etc/fstab не мешает загрузке" "Нужны nofail и x-systemd.automount, источник u-2.office.internal:$DIR. Проверка: findmnt --verify" fstab_ok
-chk "Ловушка на $MNT включена" "sudo systemctl daemon-reload, потом sudo systemctl restart remote-fs.target" eval 'fstab_ok && auto_ok'
-chk "anna открывает $MNT и читает plan.txt" "Отказ: на u-2 sudo exportfs -v, ls -ldn, ufw. Ошибка Stale: sudo umount $MNT" eval 'fstab_ok && as anna cat "$MNT/plan.txt"'
+chk "Ловушка на $MNT включена" "sudo systemctl daemon-reload, потом sudo systemctl restart remote-fs.target" eval '[ -n "$SRC" ] && auto_ok'
+chk "anna открывает $MNT и читает plan.txt" "Отказ: на u-2 sudo exportfs -v, ls -ldn, ufw. Ошибка Stale: sudo umount $MNT. Долго ждёт: включена ли u-2?" open_ok
 task 5 class u-2 "Samba"
 chk "Шара team отдаёт папку на запись, ошибок в smb.conf нет" "testparm -s: path, read only = no. Потом sudo systemctl reload smbd" share
+chk "Сервер Samba работает и включён" "sudo systemctl enable --now smbd" smb_on
 chk "У anna есть пароль Samba" "sudo smbpasswd -a anna, список - sudo pdbedit -L" eval 'sudo pdbedit -L | grep -q "^anna:"'
 chk "Порт 445 открыт офису и служебной сети, порт 139 закрыт" "sudo ufw status verbose: 445/tcp с 10.20.0.0/24 и с 192.168.83.0/24" eval 'fwon && to 445 "10\.20\.0\.0/24" bond0 && to 445 "192\.168\.83\.(0/24|1)" eth0 && ! extra 445 "10\.20\.0\.[0-9/]+|192\.168\.83\.[0-9/]+" "bond0|eth0" && ! fw "^(139[/, ]|Samba )"'
 task 5 class u-3 "Samba"
@@ -82,38 +88,38 @@ chk "Уволенный oleg в каталоге по-прежнему откл�
 chk "smb.txt: сначала отказ каталога, потом список файлов" "smbclient до правила HBAC и после него" order "$W/smb.txt" 'session setup failed: NT_STATUS_ACCESS_DENIED' 'plan\.txt'
 task 7 class u-2 "Два слоя прав"
 chk "typo.txt: testparm назвал строку с опечаткой" "testparm -s 2>&1 | grep -i unknown" has "$W/typo.txt" '[Uu]nknown parameter encountered'
-chk "Опечатка исправлена, группа снова пишет в папку" "testparm -s без слова Unknown, права папки 2770" eval 'has "$W/typo.txt" "[Uu]nknown" && share && rights'
+chk "Опечатка исправлена, группа снова пишет в папку" "testparm -s без слова Unknown, права папки 2770" eval 'has "$W/typo.txt" "[Uu]nknown" && ! noise && [ "$(conf "read only")" = No ] && rights'
 task 7 class u-3 "Два слоя прав"
 chk "layers.txt: отказала шара, а NFS писал; отказала папка - не писал никто" "В обоих случаях - smbclient put и touch в $MNT" eval '[ "$(grep -c "NT_STATUS_ACCESS_DENIED opening remote file" "$W/layers.txt")" -ge 2 ] && order "$W/layers.txt" "^NFS: ok" "Permission denied"'
 task 8 class u-3 "Samba как диск"
 chk "owner.txt: файл ivan на сервере принадлежит anna" "Запись от имени ivan в /mnt/smb, потом список в $MNT" has "$W/owner.txt" ' anna +(staff|staff@corp\.internal) .*by-ivan'
 chk "Пароль не лежит открыто, временное подключение снято" "sudo umount /mnt/smb; файл с паролем удалить или закрыть: chmod 600" eval 'has "$W/owner.txt" by-ivan && ! findmnt -rno TARGET -t cifs,smb3 | grep -q . && ! { sudo find /etc /root /home/localadmin -xdev -maxdepth 2 -name "*smb-anna*" -perm /077 | grep -q .; } && ! grep -qE "password=|pass=" /etc/fstab'
 task 9 class u-2 "Утро после коллеги"
-chk "Папка снова отдаётся по NFS" "Служба работает, а что она отдаёт? sudo exportfs -v" eval '[ -e "$MARK/12-9" ] && exp_ok'
+chk "Папка снова отдаётся по NFS" "Служба работает, а что она отдаёт? sudo exportfs -v" eval '[ -e "$MARK/12-9" ] && [ -n "$EXP" ]'
 chk "Новые файлы снова получают группу папки, у старых она исправлена" "ls -ld: нужна буква s; чужая группа у файлов: sudo find $DIR ! -gid ${GRP:-НОМЕР}" eval '[ -e "$MARK/12-9" ] && grpdir && rights && ! sudo find "$DIR" ! -gid "$GRP" | grep -q .'
 task 9 class u-3 "Утро после коллеги"
-chk "ivan может править файл, который создала anna" "Кому принадлежит $MNT/report.txt? ls -l" eval 'can ivan r "$MNT/report.txt" && can ivan w "$MNT/report.txt"'
+chk "ivan может править файл, который создала anna" "Кому принадлежит $MNT/report.txt? ls -l" eval 'open_ok && can ivan r "$MNT/report.txt" && can ivan w "$MNT/report.txt"'
 chk "В failures.md есть запись об отказе Samba при верном пароле" "Какой службы не хватало в каталоге? ~/labs/12/failures.md" note 'HBAC|hbac|[Сс]лужб.*[Ss]amba|[Ss]amba.*[Сс]лужб'
 chk "В failures.md есть запись о папке, которую не отдавал сервер" "Чего не было в выводе exportfs -v?" note '[Ee]xport|[Ээ]кспорт'
 chk "В failures.md есть запись о файле, который не мог править ivan" "Какой буквы не хватало в правах папки?" note 'setgid|[Ss]et-?[Gg][Ii][Dd]|SGID|g\+s|2770|[Бб]ит|[Бб]укв'
 
 task 11 home u-2 "Лишний пробел"
 chk "space.txt: из-за пробела папка открыта всем" "sudo exportfs -v, пока пробел на месте: строка <world>" has "$W/space.txt" '<world>\('
-chk "Пробел убран, папка снова только для офиса" "sudo exportfs -ra, потом sudo exportfs -v" eval 'has "$W/space.txt" world && exp_ok'
+chk "Пробел убран, папка снова только для офиса" "sudo exportfs -ra, потом sudo exportfs -v" eval 'has "$W/space.txt" world && [ -n "$EXP" ] && ! grep -qE "^(<world>|\*)" <<< "$EXP"'
 task 12 home u-3 "Сервер выключен"
 chk "down.txt: команда не дождалась ответа" "timeout 15 cat ...; echo \"код \$?\"" has "$W/down.txt" 'код 124'
 chk "down.txt: без сервера u-3 загрузилась быстро" "systemd-analyze после перезагрузки u-3, пока u-2 выключена" eval 'order "$W/down.txt" "код 124" "Startup finished in .* = [0-9.]+s" && order "$W/down.txt" "Startup finished" "$MNT +systemd-1 +autofs"'
-chk "Сервер вернулся, папка открывается" "Start-VM lsam-u-2 и подождать минуту" as anna cat "$MNT/plan.txt"
+chk "Сервер вернулся, папка открывается" "Start-VM lsam-u-2 и подождать минуту" open_ok
 task 13 home u-2 "Папку пересоздали"
-chk "Копия на месте старой папки, лишнего не осталось" "Группа и права как в задании 1. Старую папку удалите" eval 'grpdir && rights && exp_ok && ! sudo test -e "$DIR.old"'
+chk "Копия на месте старой папки, лишнего не осталось" "Группа и права как в задании 1. Старую папку удалите" eval 'grpdir && rights && [ -n "$EXP" ] && ! sudo test -e "$DIR.old"'
 task 13 home u-3 "Папку пересоздали"
 chk "stale.txt: старая ссылка не работает, после переподключения файл читается" "cat до umount и после" order "$W/stale.txt" '[Ss]tale' '^plan'
 task 14 home u-1 "Вторая машина"
 chk "Строка в /etc/fstab не мешает загрузке, ловушка включена" "nofail, x-systemd.automount, daemon-reload, restart remote-fs.target" eval 'fstab_ok && auto_ok'
-chk "anna читает папку, но не пишет" "Права задаёт сервер: на u-2 для 10.20.0.1 - ro, потом exportfs -ra" eval 'as anna cat "$MNT/plan.txt" && ! can anna w "$MNT/"'
+chk "anna читает папку, но не пишет" "Права задаёт сервер: на u-2 для 10.20.0.1 - ro, потом exportfs -ra" eval 'open_ok && ! can anna w "$MNT/"'
 chk "ro.txt: запись отклонена" "touch от имени anna" has "$W/ro.txt" 'Read-only file system'
 task 14 home u-2 "Вторая машина"
-chk "Для 10.20.0.1 экспорт только на чтение" "В той же строке /etc/exports: 10.20.0.1(ro,...)" eval 'exp_ok && grep -E "^(10\.20\.0\.1|u-1[a-z.]*)\(" <<< "$EXP" | grep -qE "[(,]ro[,)]"'
+chk "Для 10.20.0.1 экспорт только на чтение" "В той же строке /etc/exports: 10.20.0.1(ro,...)" eval 'grep -E "^(10\.20\.0\.1|u-1[a-z.]*)\(" <<< "$EXP" | grep -qE "[(,]ro[,)]"'
 
 task 15 star u-3 "NFS по билету"
 chk "krb.txt: без билета отказ, с билетом список" "sec=krb5p, kinit под anna" order "$W/krb.txt" 'Permission denied' 'price\.html'

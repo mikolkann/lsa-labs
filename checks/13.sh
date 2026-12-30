@@ -32,6 +32,9 @@ card()    { fw "^(10\.20\.0\.12 )?([0-9]+,)*$1(,[0-9]+)*(/tcp)?$APP on bond0 +(A
 # порт $1 открыт всем или сети шире, чем туннель. Карту $2 не считаем
 wide()    { grep -E "^([0-9.]+ )?([0-9]+,)*$1(,[0-9]+)*(/tcp|/udp)?$APP( on [a-z0-9]+)? +(ALLOW|LIMIT) IN " <<< "$FW" | grep -vE " on ${2:--} " | grep -qE " IN +(Anywhere|10\.0\.0\.0/[0-9]+|10\.13\.0\.0/(1?[0-9]|2[0-3]))( |\$)"; }
 
+# адресам туннеля открыты сразу все порты
+flood()   { fw "^Anywhere( on wg0| on bond0)? +(ALLOW|LIMIT) IN +10\.13\." || fw '^Anywhere on wg0 +(ALLOW|LIMIT) IN '; }
+
 # --- u-1: сервер
 RUN=$(sudo wg show wg0 dump 2>/dev/null)          # 1-я строка - сама u-1, дальше собеседники
 port()    { awk 'NR == 1 { print $3 }' <<< "$RUN"; }
@@ -40,7 +43,7 @@ server()  { [[ "$(conf interface address)" =~ ^10\.13\.0\.1/(2[4-9])$ ]] && [ "$
 # u-3 есть и в работе, и в файле; ей принадлежит только её адрес
 peer_run()  { [ -n "$(pubfile u-3)" ] && grep -qxF "$(pubfile u-3) 10.13.0.2/32" <<< "$(peers)"; }
 peer_file() { local n; [ -n "$(pubfile u-3)" ] && n=$(grep -F "=$(pubfile u-3)" <<< "$FILE" | grep -oE '^peer[0-9]+\.publickey' | cut -d. -f1) && [[ "$(conf "$n" allowedips)" =~ ^10\.13\.0\.2(/32)?$ ]]; }
-FWD=$(grep ' ALLOW FWD ' <<< "$FW")
+FWD=$(grep ' ALLOW FWD ' <<< "$FW" | grep -v '(v6)')
 route_ok() { grep -E '^(10\.20\.0\.(0/24|12)|Anywhere)( [0-9,]+(/tcp)?)? on eth2 +ALLOW FWD +' <<< "$FWD" | grep -qE " FWD +(Anywhere|$VPN) on wg0( |\$)" && ! fw 'allow \(routed\)' &&
   ! grep -E " FWD +.* on wg0( |\$)| FWD +10\.13\." <<< "$FWD" | grep -qvE '^[^ ]+( [0-9,]+(/tcp)?)? on eth2 +ALLOW' && ! grep -E '^(10\.20\.0\.0/24|Anywhere) on eth2 ' <<< "$FWD" | grep -qE ' FWD +Anywhere( +#|$)'; }
 nat_no()  { ! sudo nft list ruleset 2>/dev/null | grep -E 'masquerade|snat' | grep -qE '10\.13\.|"wg0"'; }
@@ -48,7 +51,7 @@ dns_ok()  { [ "$(dig +short +time=3 +tries=1 -b 10.13.0.1 @10.20.0.1 www.office.
 dns_fw()  { fw "^(10\.20\.0\.1 |10\.13\.0\.1 )?53(/udp)?( on wg0)? +ALLOW IN +(Anywhere|$VPN)( |\$)" && { fw '^([0-9.]+ )?53(/udp)? on wg0 ' || fw "^([0-9.]+ )?53(/udp)? +ALLOW IN +$VPN"; } && ! fw '^53(/udp|/tcp)? +ALLOW IN +Anywhere'; }
 
 # --- u-2: сервер в офисе
-site_ok() { fwon && { to 8080 || card 8080; } && ! wide 8080 bond0; }
+site_ok() { fwon && { to 8080 || card 8080; } && ! wide 8080 bond0 && ! flood; }
 EXP=$(sudo exportfs -s 2>/dev/null | awk '$1 == "/srv/share/team" { sub(/^[^ ]+ +/, ""); print }')
 EXF=$(sudo sh -c 'cat /etc/exports /etc/exports.d/*.exports 2>/dev/null' | sed -e ':a' -e '/\\$/N; s/\\\n/ /; ta' | grep -E '^[[:space:]]*"?/srv/share/team["[:space:]]')
 exp_ok()  { grep -E "^$VPN\(" <<< "$EXP" | grep -qE '[(,]rw[,)]' && grep -qE "[[:space:]]$VPN\([^)]*rw" <<< "$EXF" && ! grep -qE '^(<world>|\*)|no_root_squash|10\.13\.0\.0/(1?[0-9]|2[0-3])\(' <<< "$EXP$EXF"; }
@@ -60,7 +63,7 @@ peerkey() { [ -n "$(pubfile u-1)" ] && [ "$(conf 'peer[0-9]+' publickey)" = "$(p
 # открытый ключ этой машины на u-1 тот же: спрашиваем саму u-1
 there()   { mine && [ "$(ssh -o BatchMode=yes -o ConnectTimeout=5 gw cat labs/13/u-3.pub 2>/dev/null | tr -d ' \r\n')" = "$MYPUB" ]; }
 endpoint() { [[ "$(conf 'peer[0-9]+' endpoint)" =~ ^(192\.168\.83\.11|u-1):51820$ ]]; }
-allowed() { local a=",$(conf 'peer[0-9]+' allowedips),"; [[ "$a" == *,10.20.0.0/24,* ]] && [[ "$a" =~ ,10\.13\.0\.(0/(2[4-9])|1(/32)?), ]] && ! grep -qE ',(0\.0\.0\.0/|10\.0\.0\.0/|10\.(13|20)\.0\.0/(1?[0-9]|2[0-3]),)' <<< "$a"; }
+allowed() { local a=",$(conf 'peer[0-9]+' allowedips),"; [[ "$a" == *,10.20.0.0/24,* ]] && [[ "$a" =~ ,10\.13\.0\.(0/(2[4-9])|1(/32)?), ]] && ! tr ',' '\n' <<< "$a" | grep -vE '^$|^10\.13\.0\.(0/(2[4-9]|3[0-2])|1(/32)?)$|^10\.20\.0\.0/24$' | grep -q .; }
 office()  { ip route get 10.20.0.12 | grep -q ' dev eth2 '; }
 folder()  { sudo -n -u anna timeout -k 2 25 "$@"; }
 
@@ -87,19 +90,19 @@ chk "Адрес в туннеле 10.13.0.2, ключ подставлен" "Add
 task 5 class u-1 "Туннель есть, офиса нет"
 chk "Из туннеля пускаем только в офис" "sudo ufw status verbose, строки FWD: in on wg0 out on eth2. Нет out - откроется и интернет, нет in - откроется всем" eval 'fwon && route_ok'
 task 5 class u-3 "Туннель есть, офиса нет"
-chk "В туннель идут адреса туннеля и офиса, и только они" "AllowedIPs = 10.13.0.0/24, 10.20.0.0/24" allowed
+chk "В туннель идут адреса туннеля и офиса, и только они" "AllowedIPs = 10.13.0.0/24, 10.20.0.0/24. Сеть 192.168.83.0/24 сюда нельзя: по ней идёт сам туннель" allowed
 chk "path.txt: маршрут сменился с eth1 на wg0" "ip route get 10.20.0.12 до правки AllowedIPs и после" order "$W/path.txt" '^10\.20\.0\.12 via .* dev eth1' '^10\.20\.0\.12 dev wg0'
 chk "path.txt: ping проходил, а сайт нет" "До правила ufw route" order "$W/path.txt" ' 0% packet loss' 'curl: \(28\)'
 task 6 class u-2 "u-2 узнаёт гостя из дома"
-chk "Сайт открыт адресам туннеля" "sudo ufw status verbose: 8080/tcp, 10.13.0.0/24" site_ok
-chk "SSH открыт адресам туннеля, но не всем" "sudo ufw status verbose: 22/tcp, 10.13.0.0/24" eval 'fwon && to 22 && ! wide 22'
+chk "Сайт открыт адресам туннеля" "sudo ufw status verbose: 8080/tcp, 10.13.0.0/24. Правило без порта открывает всё, его удалите" site_ok
+chk "SSH открыт адресам туннеля, но не всем" "sudo ufw status verbose: 22/tcp, 10.13.0.0/24" eval 'fwon && to 22 && ! wide 22 && ! flood'
 chk "В журнале сайта виден настоящий адрес гостя" "curl http://10.20.0.12:8080/ из дома, потом sudo tail /var/log/office/web.log" eval 'sudo sh -c "zcat -f /var/log/office/web.log*" | grep -q " 10\.13\.0\.2 .*\"[A-Z]* / "'
 task 6 class u-1 "u-2 узнаёт гостя из дома"
 chk "Адрес гостя не подменяется" "sudo nft list ruleset: masquerade для 10.13.0.0/24 не нужен" eval '[ -n "$RUN" ] && nat_no'
 task 6 class u-3 "u-2 узнаёт гостя из дома"
 chk "ssh.txt: вход на u-2 через туннель" "ssh 10.20.0.12, а не ssh srv: тот идёт по служебной сети" has "$W/ssh.txt" '^10\.13\.0\.2 [0-9]+ 10\.20\.0\.12 22'
 task 7 class u-1 "Имена и общая папка"
-chk "Порт 53 открыт туннелю" "sudo ufw status verbose: 53 on wg0" eval 'fwon && dns_fw'
+chk "Порт 53 открыт туннелю, остальные нет" "sudo ufw status verbose: 53 on wg0. Правило без порта открывает всё, его удалите" eval 'fwon && dns_fw && ! flood'
 chk "BIND отвечает адресам туннеля" "acl office в /etc/bind/named.conf.options, потом sudo rndc reload. Проверка: dig -b 10.13.0.1 @10.20.0.1 www.office.internal" dns_ok
 task 7 class u-2 "Имена и общая папка"
 chk "Папка отдаётся адресам туннеля на запись" "sudo exportfs -v: 10.13.0.0/24, rw. В /etc/exports то же самое, потом sudo exportfs -ra" exp_ok

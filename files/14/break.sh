@@ -16,15 +16,16 @@ SITES=$(find /etc/nginx/sites-enabled /etc/nginx/conf.d /etc/nginx/nginx.conf \(
 in_sites() { grep -lE "$1" $SITES 2>/dev/null || true; }
 POOL=$(ls /etc/php/*/fpm/pool.d/www.conf 2>/dev/null | tail -n 1 || true)
 VER=$(sed -E 's#^/etc/php/([^/]+)/.*#\1#' <<< "$POOL")
-apply() { nginx -t 2> /dev/null && systemctl reload nginx; systemctl restart "php$VER-fpm"; }
+# пауза: сразу после reload первый запрос ещё может попасть к Nginx со старой настройкой
+apply() { nginx -t 2> /dev/null && systemctl reload nginx; systemctl restart "php$VER-fpm"; sleep 1; }
 P1='10\.20\.0\.12:8008([^0-9]|$)'
 P2='^[[:space:]]*root[[:space:]]+/var/www/phone/?;'
-P3='^listen\.owner[[:space:]]*=[[:space:]]*root|^listen[[:space:]]*=.*:9009'
+P3='^listen\.owner[[:space:]]*=[[:space:]]*root|^listen[[:space:]]*=[[:space:]]*([^[:space:]]*:)?9009[[:space:]]*$'
 
 if [ "$OFF" = off ]; then
   for f in $(in_sites "$P1"); do sed -i 's/10\.20\.0\.12:8008/10.20.0.12:8080/' "$f"; done
   for f in $(in_sites "$P2"); do sed -i -E 's#(root[[:space:]]+/var/www/phone)/?;#\1s;#' "$f"; done
-  [ -z "$POOL" ] || { sed -i -E 's/^(listen\.(owner|group)[[:space:]]*=[[:space:]]*)root/\1www-data/; s/^(listen[[:space:]]*=.*:)9009/\19000/' "$POOL"; apply; }
+  [ -z "$POOL" ] || { sed -i -E 's/^(listen\.(owner|group)[[:space:]]*=[[:space:]]*)root/\1www-data/; s/^(listen[[:space:]]*=[[:space:]]*([^[:space:]]*:)?)9009[[:space:]]*$/\19000/' "$POOL"; apply; }
   rm -f "$MARK/14-9"; echo "Убрано."; exit 0
 fi
 
@@ -39,7 +40,7 @@ A=$(in_sites '10\.20\.0\.12:8080') B=$(in_sites '^[[:space:]]*root[[:space:]]+/v
   { echo "Не нашёл в файлах сайтов адрес 10.20.0.12:8080 или root /var/www/phones; в отдельной строке" >&2; exit 1; }
 for f in $A; do sed -i 's/10\.20\.0\.12:8080/10.20.0.12:8008/' "$f"; done
 for f in $B; do sed -i -E 's#(root[[:space:]]+/var/www/phone)s/?;#\1;#' "$f"; done
-if grep -qE '^listen[[:space:]]*=.*:9000' "$POOL"; then sed -i -E 's/^(listen[[:space:]]*=.*:)9000/\19009/' "$POOL"
+if grep -qE '^listen[[:space:]]*=[[:space:]]*([^[:space:]]*:)?9000[[:space:]]*$' "$POOL"; then sed -i -E 's/^(listen[[:space:]]*=[[:space:]]*([^[:space:]]*:)?)9000[[:space:]]*$/\19009/' "$POOL"
 else sed -i -E 's/^;?(listen\.(owner|group)[[:space:]]*=[[:space:]]*).*/\1root/' "$POOL"; fi
 apply
 mkdir -p "$MARK"; date +%s > "$MARK/14-9"

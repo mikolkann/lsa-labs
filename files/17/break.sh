@@ -33,6 +33,14 @@ case "$N" in
     rm -f "$MARK/17-7"
     echo "Убрано."; exit 0
   fi
+  # вторая попытка подряд: поломка ещё на месте, а копия прежнего состояния уже снята
+  if [ -s "$MARK/17-7" ] && [ -d "$OLD" ]; then
+    if [ "$NODE" = u-1 ]; then
+      if grep -qxF 'MaxAuthTries 50' "$SSHF" 2>/dev/null || ! grep -qE '^ignoreip.*192\.168\.83\.13' "$JAIL"; then again=1; fi
+    elif [ ! -e "$SSHF" ] || ! has tree; then again=1
+    fi
+    [ -z "${again:-}" ] || { echo "Поломка уже запущена и ещё не исправлена: второй раз не нужно. Вернуть всё как было: break.sh 7 off"; exit 0; }
+  fi
   [ -s "$SSHF" ] || { echo "Нет файла $SSHF: сначала задания 3 и 4, на обоих серверах" >&2; exit 1; }
   if [ "$NODE" = u-1 ]; then
     grep -qE '^ignoreip.*192\.168\.83\.13' "$JAIL" || { echo "В $JAIL нет адреса u-3: сначала задание 6" >&2; exit 1; }

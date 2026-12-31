@@ -49,5 +49,6 @@ git clone https://github.com/mikolkann/lsa-labs.git ~/lsa-labs
 | 15 | [MariaDB](tasks/15.md) |
 | 16 | [Резервные копии](tasks/16.md) |
 | 17 | [Ansible и Git](tasks/17.md) |
+| 18 | [Итоговая лаба](tasks/18.md) |
 
 Рассчитано на Ubuntu Server 26.04 и стенд курса.

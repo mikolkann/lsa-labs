@@ -10,7 +10,8 @@ page()    { curl -s -m 10 -kL --resolve "$PHONES:443:$IP" --resolve "$PHONES:80:
 loose()   { sudo timeout 30 find /root /home /tmp /var/tmp /opt /srv /srv/share /srv/backup /mnt -xdev \( -name users.sql -o -name phones.sql -o -name db.cnf -o -name backup.cnf -o -name wg0.conf -o -name wg0.key -o -name office.key -o -name 'u-1.tar*' \) \
             ! -path '/srv/phones/*' ! -path '/srv/backup/db/*' 2>/dev/null | grep -q .; }
 # строки ключей курьера: ни одной без ограничений и без своей команды. $1 - какая команда нужна
-AK=$(getent passwd courier | cut -d: -f6)/.ssh/authorized_keys
+AK=$(getent passwd courier | cut -d: -f6)
+AK=${AK:-/srv/courier}/.ssh/authorized_keys
 keys()    { sudo cat "$AK" 2>/dev/null | grep -vE '^[[:space:]]*(#|$)'; }
 keyok()   { local k; k=$(keys); [ -n "$k" ] && ! grep -qvE '(^|,)restrict[, ]|no-port-forwarding.*no-pty|no-pty.*no-port-forwarding' <<< "$k" && ! grep -qvE "command=\"[^\"]*$1" <<< "$k"; }
 fromok()  { local k; k=$(keys); [ -n "$k" ] && ! grep -qvE 'from="(192\.168\.83\.12(/32)?|u-2(\.corp\.internal)?)"' <<< "$k"; }
@@ -75,7 +76,7 @@ chk "Файл с паролем читает только root, пароль д�
 chk "Пароля нет в истории, скриптах и открытых файлах" "Найти: sudo grep -rlFf $PWF /home /root /usr/local /etc. В скрипте - только путь к файлу. Пароль был в команде - смените его, как в теории, раздел «Сменить пароль»" pwalone
 task 2 class u-2 "Первый снимок и файл из него"
 chk "snap.txt: два снимка и отказ с чужим паролем" "tee -a во второй и третьей команде: шаги 2.1, 2.2 и 2.5" eval 'order "$W/snap.txt" "^snapshot .* saved" "^snapshot .* saved" && has "$W/snap.txt" "код 12"'
-chk "Старый вариант news.html вернулся" "sudo office-restic dump НОМЕР /srv/office/news.html: сначала на экран, потом через sudo tee на место" eval '[ -s /srv/office/news.html ] && ! grep -q "Office is closed" /srv/office/news.html'
+chk "Старый вариант news.html вернулся" "sudo office-restic dump НОМЕР /srv/office/news.html: сначала на экран, потом через sudo tee на место" eval '[ -s "$W/snap.txt" ] && [ -s /srv/office/news.html ] && ! grep -q "Office is closed" /srv/office/news.html'
 task 3 class u-2 "Копия базы и ловушка конвейера"
 chk "pipe.txt: ошибка базы и код 0, с pipefail - уже не 0" "Шаги 3.1 и 3.3, tee -a" eval 'has "$W/pipe.txt" "[Ee]rror" && has "$W/pipe.txt" "^код 0" && has "$W/pipe.txt" "pipefail код [1-9]"'
 chk "Пустых дампов в хранилище нет" "sudo office-restic snapshots --host trap, потом forget НОМЕРА --prune" eval 'opens && ! hollow'
@@ -96,7 +97,7 @@ chk "Хранилище на u-3 есть, посторонним закрыто
 chk "Ключ курьера умеет только передавать файлы" "$AK: перед ключом restrict и command=\"internal-sftp\"" keyok internal-sftp
 chk "Ключ принимают только с u-2" "Там же: from=\"192.168.83.12\"" fromok
 chk "Курьер не может сменить свои ключи" "Пароля у него нет, .ssh и authorized_keys и сама папка принадлежат root: sudo chown root: ${AK%/.ssh*}; sudo chown -R root: ${AK%/*}" eval 'nopass && ! id -nG courier | grep -qwE "sudo|admin|staff|root|adm" && ! sudo -u courier test -w "$AK" && ! sudo -u courier test -w "${AK%/*}" && ! sudo -u courier test -w "${AK%/.ssh*}"'
-chk "Пароля хранилища на u-3 нет" "Замок и ключ не держат вместе: удалите файл с паролем и строки RESTIC_PASSWORD. Пароль вводим руками" eval '! sudo test -e /etc/restic && ! sudo grep -RqsE "RESTIC_PASSWORD(_FILE|_COMMAND)?=|restic .*(--password-file|--password-command|-p )" /home/*/.bash_history /home/*/.bashrc /home/*/.profile /root /etc/environment /etc/systemd /usr/local'
+chk "Пароля хранилища на u-3 нет" "Замок и ключ не держат вместе: удалите файл с паролем и строки RESTIC_PASSWORD. Пароль вводим руками" eval 'id courier && ! sudo test -e /etc/restic && ! sudo grep -RqsE "RESTIC_PASSWORD(_FILE|_COMMAND)?=|restic .*(--password-file|--password-command|-p )" /home/*/.bash_history /home/*/.bashrc /home/*/.profile /root /etc/environment /etc/systemd /usr/local'
 chk "second.txt: вторую копию прочитали на самой u-3" "Шаг 5.4: sudo restic --no-lock -r /srv/courier/restic snapshots, пароль - со своего ПК" has "$W/second.txt" 'u-1\.tar|[[:space:]]u-1[[:space:]]'
 task 5 class u-2 "Вторая копия"
 chk "Во второй копии те же снимки, что и в первой" "sudo office-restic -r $SECOND snapshots. Пусто или отстаёт - команда copy из шага 5.3, потом она же в скрипте" second
@@ -122,15 +123,15 @@ task 8 class u-2 "Восстановить"
 chk "drill.txt: хранилище прочитано целиком, папка совпала" "Шаги 8.1 и 8.2" eval 'has "$W/drill.txt" "no errors were found" && has "$W/drill.txt" "папки одинаковы"'
 chk "drill.txt: суммы таблиц совпали" "Шаг 8.3: в записи обе таблицы, phones.staff и phones_test.staff" eval '[ -n "$(sum phones.staff)" ] && [ "$(sum phones.staff)" = "$(sum phones_test.staff)" ]'
 chk "drill.txt: сайт офиса пропал и вернулся" "Шаг 8.5: 404 без папки, 200 после восстановления" order "$W/drill.txt" '^(403|404|50[0-9])$' '^200$'
-chk "Сайт офиса на месте" "sudo office-restic restore latest --host u-2 --target / --include /srv/office" eval '[ "$(curl -s -m 10 -o /dev/null -w "%{http_code}" http://10.20.0.12:8080/)" = 200 ] && [ -s /srv/office/news.html ] && [ -L /srv/office/docs ]'
-chk "Расшифрованных копий не осталось" "Проверочную базу удалите: DROP DATABASE phones_test. Файлы, восстановленные для проверки, - тоже: sudo rm -r /root/drill" eval '[ -z "$(sudo mariadb --no-defaults -N -e "SHOW DATABASES LIKE \"phones\_test\"")" ] && ! loose && ! sudo test -e /root/drill'
+chk "Сайт офиса на месте" "sudo office-restic restore latest --host u-2 --target / --include /srv/office" eval '[ -s "$W/drill.txt" ] && [ "$(curl -s -m 10 -o /dev/null -w "%{http_code}" http://10.20.0.12:8080/)" = 200 ] && [ -s /srv/office/news.html ] && [ -L /srv/office/docs ]'
+chk "Расшифрованных копий не осталось" "Проверочную базу удалите: DROP DATABASE phones_test. Файлы, восстановленные для проверки, - тоже: sudo rm -r /root/drill" eval '[ -s "$W/drill.txt" ] && [ -z "$(sudo mariadb --no-defaults -N -e "SHOW DATABASES LIKE \"phones\_test\"")" ] && ! loose && ! sudo test -e /root/drill'
 task 8 class u-1 "Восстановить"
-chk "Папка справочника вернулась, сайт её менять не может" "Шаг 8.8: sudo cp -r. Хозяин - root, а не www-data" eval '[ -s /var/www/phones/index.php ] && [ -s /var/www/phones/rules.html ] && [ -z "$(sudo find /var/www/phones \( -user www-data -o -perm /002 -o ! -perm -004 \))" ]'
-chk "Архива с ключами на диске не осталось" "u-1.tar и папки, распакованные из него, удалите: в них закрытые ключи" eval '! loose'
+chk "Папка справочника вернулась, сайт её менять не может" "Шаг 8.8: sudo cp -r. Хозяин - root, а не www-data" eval 'id courier && [ -s /var/www/phones/index.php ] && [ -s /var/www/phones/rules.html ] && [ -z "$(sudo find /var/www/phones \( -user www-data -o -perm /002 -o ! -perm -004 \))" ]'
+chk "Архива с ключами на диске не осталось" "u-1.tar и папки, распакованные из него, удалите: в них закрытые ключи" eval 'id courier && ! loose'
 task 8 class u-3 "Восстановить"
 chk "lost.txt: справочник пропал и вернулся" "Шаги 8.6 и 8.8, tee -a" order "$W/lost.txt" '^(403|404|50[0-9])$' '^200$'
-chk "Справочник отвечает 200 и показывает телефоны" "Папка /var/www/phones на u-1: шаг 8.8" eval '[ "$(page -o /dev/null -w "%{http_code}")" = 200 ] && page | grep -q "anna.*101"'
-chk "Расшифрованных копий не осталось" "rm -r ~/labs/16/back, архив u-1.tar удалите" eval '! loose && [ ! -e "$W/back" ]'
+chk "Справочник отвечает 200 и показывает телефоны" "Папка /var/www/phones на u-1: шаг 8.8" eval '[ -s "$W/lost.txt" ] && [ "$(page -o /dev/null -w "%{http_code}")" = 200 ] && page | grep -q "anna.*101"'
+chk "Расшифрованных копий не осталось" "rm -r ~/labs/16/back, архив u-1.tar удалите" eval '[ -s "$W/lost.txt" ] && ! loose && [ ! -e "$W/back" ]'
 task 9 class u-2 "Утро после коллеги"
 chk "Таймер снова включён" "Поломку запускали? sudo ~/lsa-labs/files/16/break.sh 9. Потом sudo systemctl enable --now office-backup.timer" eval '[ -e "$MARK/16-9" ] && timer'
 chk "Мёртвых замков в хранилище нет" "sudo office-restic unlock" eval '[ -e "$MARK/16-9" ] && opens && ! stale'

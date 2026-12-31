@@ -19,6 +19,13 @@ if [ "$NODE" = u-2 ]; then
   conf_ok() { [ -n "$CONF" ] && [ -z "$CERR" ]; }
   up()      { systemctl -q is-active mariadb && [ -n "$NOW" ]; }
   ondisk()  { [ "$(sudo findmnt -n -o TARGET -T "$(sudo readlink -f "$1")" 2>/dev/null)" = /srv/db ]; }
+  DD=$(sudo readlink -f "$(now datadir)" 2>/dev/null)
+  # файлы базы вне её папки: старые данные и забытые копии, в них хеши паролей. По ссылкам find не ходит
+  strays()  { sudo timeout 30 find /var/lib /var/backups /srv /srv/db /srv/backup /home /tmp /var/tmp /opt -xdev \( -name global_priv.MAD -o -name ibdata1 \) 2>/dev/null | grep -vF "$DD/" | grep -q .; }
+  # папка данных: хозяин mysql, посторонним внутрь хода нет
+  shutd()   { [ "$(sudo stat -c %U "$DD")" = mysql ] && [ -z "$(sudo find "$DD" -maxdepth 1 \( -perm /002 -o -type d ! -path "$DD" -perm /005 -o -name ibdata1 -perm /004 \))" ]; }
+  # свои строки - только в local/, и не шире своей папки
+  aaown()   { ! sudo grep -qE '^[^#]*/srv' /etc/apparmor.d/mariadbd && ! sudo grep -qE '^[[:space:]]*(owner[[:space:]]+)?/(srv/)?(\*\*?|\{,\*\*\})?[[:space:]]' /etc/apparmor.d/local/mariadbd; }
   # профиль действует на работающую базу
   locked()  { sudo cat "/proc/$(systemctl show -P MainPID mariadb)/attr/current" | grep -q '(enforce)' && ! sudo grep -qE '^[^#]*flags=.*complain' /etc/apparmor.d/mariadbd; }
   unit()    { systemctl show -P "$1" mariadb | tr ' ' '\n' | grep -qxF "$2"; }
@@ -30,19 +37,21 @@ if [ "$NODE" = u-2 ]; then
   bindok()  { [[ "$(conf bind-address)" =~ ^(0\.0\.0\.0|\*|::|([0-9.]+,)*10\.20\.0\.12(,[0-9.]+)*)$ ]]; }
   FW=$(sudo ufw status verbose 2>/dev/null)
   fw()      { grep -qE "$1" <<< "$FW"; }
-  # все правила, под которые попадает порт 3306: сам порт, список, диапазон или все порты сразу
+  # все правила, под которые попадает порт 3306: сам порт, список, диапазон или все порты сразу.
+  # Метка в начале: D - названы порты, A - все порты, X - правило для другого адреса сервера
   RULES=$(awk '/ (ALLOW|LIMIT|DENY|REJECT) IN / && !/\(v6\)/ {
     l = $0; sub(/ +#.*/, "", l); t = l; sub(/ +(ALLOW|LIMIT|DENY|REJECT) IN .*/, "", t); sub(/ on [a-z0-9.]+$/, "", t); sub(/ \(.*/, "", t)
-    k = split(t, w, " "); p = w[k]; hit = 0
+    k = split(t, w, " "); p = w[k]; hit = 0; g = "D"
     if (p ~ /\/udp$/) next
     sub(/\/tcp$/, "", p)
-    if (p == "Anywhere" || p ~ /^[0-9]+\.[0-9.\/]+$/) hit = 1
+    if (p == "Anywhere" || p ~ /^[0-9]+\.[0-9.\/]+$/) { hit = 1; g = "A" }
+    if (w[1] ~ /^[0-9]+\.[0-9.]+$/ && w[1] != "10.20.0.12") g = "X"
     m = split(p, a, ","); for (i = 1; i <= m; i++) { if (a[i] == "3306") hit = 1; if (split(a[i], r, ":") == 2 && r[1] + 0 <= 3306 && r[2] + 0 >= 3306) hit = 1 }
-    if (hit) print l }' <<< "$FW")
+    if (hit) print g " " l }' <<< "$FW")
   fwon()    { fw '^Status: active' && fw '^Default: deny \(incoming\)'; }
   # первым для 10.20.0.1 срабатывает разрешение, и больше никому не открыто
-  door()    { fwon && grep -E ' IN +(10\.20\.0\.1(/32)?|10\.20\.0\.0/24|Anywhere) *$' <<< "$RULES" | head -n 1 | grep -qE '(ALLOW|LIMIT) IN'; }
-  narrow()  { fwon && [ -n "$RULES" ] && ! grep -E '(ALLOW|LIMIT) IN' <<< "$RULES" | grep -qvE ' IN +10\.20\.0\.1(/32)? *$'; }
+  door()    { fwon && grep -E '^[DA] .* IN +(10\.20\.0\.1(/32)?|10\.20\.0\.0/24|Anywhere) *$' <<< "$RULES" | head -n 1 | grep -qE '(ALLOW|LIMIT) IN'; }
+  narrow()  { fwon && [ -n "$RULES" ] && ! grep -E '(ALLOW|LIMIT) IN' <<< "$RULES" | grep -qvE '^D .* IN +10\.20\.0\.1(/32)? *$'; }
   # учётные записи: имя, узел. Права - без хешей
   USERS=$(sql "SELECT User, Host FROM mysql.user WHERE User NOT IN ('mariadb.sys','mysql')")
   hosts()   { awk -F'\t' -v u="$1" '$1 == u { print $2 }' <<< "$USERS"; }
@@ -50,17 +59,39 @@ if [ "$NODE" = u-2 ]; then
   APPH=$(hosts phones | head -n 1); DUMPH=$(hosts dump | head -n 1)
   app()     { [ "$(hosts phones | wc -l)" = 1 ] && [[ "$APPH" =~ ^(10\.20\.0\.1|u-1\.office\.internal)$ ]]; }
   appg()    { local g; g=$(grants phones "$APPH"); [ -n "$g" ] && ! grep -qvE '^GRANT SELECT ON `phones`\.(\*|`staff`) TO [^ ]+$' <<< "$g"; }
-  dumpu()   { local g; g=$(grants dump "$DUMPH"); [ "$(hosts dump | wc -l)" = 1 ] && [[ "$DUMPH" =~ ^(localhost|127\.0\.0\.1)$ ]] && grep -q 'SELECT' <<< "$g" &&
+  dumpu()   { local g; g=$(grants dump "$DUMPH"); [ "$(hosts dump | wc -l)" = 1 ] && [[ "$DUMPH" =~ ^(localhost|127\.0\.0\.1)$ ]] && grep -q 'SELECT' <<< "$g" && ! grep -qv 'ON `phones`\.' <<< "$g" &&
     ! sed 's/ ON .*//' <<< "$g" | grep -qE 'ALL PRIVILEGES|INSERT|UPDATE|DELETE|DROP|CREATE( |,|$)|ALTER|SUPER|FILE' && ! grep -q 'GRANT OPTION' <<< "$g"; }
-  # root без пароля - только через sudo; записей без имени и с узлом % нет
-  clean()   { [ -n "$USERS" ] && ! grep -qE $'\t%$|^\t' <<< "$USERS" && [ "$(hosts root | grep -cvxE 'localhost')" = 0 ] && [ -z "$(now skip_grant_tables)" -o "$(now skip_grant_tables)" = OFF ] && ! sudo -u nobody mariadb -u root -e 'SELECT 1'; }
+  # root без пароля - только через sudo; записей без имени, без пароля и с узлом % нет
+  nopw()    { sql "SELECT COUNT(*) FROM mysql.user WHERE User NOT IN ('root','mariadb.sys','mysql','') AND plugin IN ('mysql_native_password','') AND authentication_string = ''"; }
+  clean()   { [ -n "$USERS" ] && ! grep -qE $'\t%$|^\t' <<< "$USERS" && [ "$(hosts root | grep -cvxE 'localhost')" = 0 ] && [ -z "$(now skip_grant_tables)" -o "$(now skip_grant_tables)" = OFF ] && ! sudo -u nobody mariadb -u root -e 'SELECT 1' && [ "$(nopw)" = 0 ]; }
+  # у root нет пароля, который можно подобрать или подсмотреть; прав на весь сервер нет больше ни у кого
+  rootpw()  { sql "SELECT Priv FROM mysql.global_priv WHERE User = 'root'" | grep -qE 'authentication_string\\?" *: *\\?"\*[0-9A-F]{40}'; }
+  admins()  { sql "SELECT DISTINCT GRANTEE FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE <> 'USAGE'" | grep -vE "^'(root|mariadb\.sys|mysql|phones|dump)'@"; }
+  # пароли из командной строки и из файлов лабы: подходит ли хоть один к учётной записи
+  leaked()  { local c q n
+    c=$(sudo sh -c 'cat /home/*/.bash_history /root/.bash_history /home/*/labs/15/*' 2>/dev/null |
+      grep -aoE -- "IDENTIFIED BY '[^']+'|PASSWORD\('[^']+'\)|(^|[[:space:]])-p[^[:space:]]+|--password=[^[:space:]]+" |
+      sed -E "s/^IDENTIFIED BY '//; s/^PASSWORD\('//; s/'\)?\$//; s/^[[:space:]]*-p//; s/^--password=//; s/^[\"']//; s/[\"']\$//" |
+      grep -xE '[A-Za-z0-9_.@#%+=:,/!^~*-]{3,64}' | sort -u | head -n 200)
+    [ -n "$c" ] || return 1
+    q=$(sed "s/.*/PASSWORD('&')/" <<< "$c" | paste -sd,)
+    n=$(sudo mariadb --no-defaults -N -B 2>/dev/null <<< "SELECT COUNT(*) FROM mysql.user WHERE authentication_string <> '' AND authentication_string IN ($q)")
+    [[ "$n" =~ ^[1-9] ]]; }
   staff()   { [ "$(sql "SELECT COUNT(DISTINCT login) FROM phones.staff WHERE (login,phone) IN (('anna','101'),('oleg','102'),('ivan','103'))")" = 3 ]; }
   DUMP=/srv/backup/db/phones.sql
   dumpok()  { sudo tail -n 1 $DUMP | grep -q '^-- Dump completed' && sudo grep -q 'CREATE TABLE `staff`' $DUMP && sudo grep -q "'anna'" $DUMP; }
   closed()  { [ -z "$(sudo find /srv/backup/db -maxdepth 0 \( -perm /077 -o ! -user root \))" ] || [ -z "$(sudo find /srv/backup/db -type f \( -perm /077 -o ! -user root \))" ]; }
   # пароль dump годится: пробуем снять только описание таблиц, на экран и на диск ничего не пишем
   cnf()     { [ -z "$(sudo find /etc/mysql/backup.cnf \( -perm /077 -o ! -user root \))" ] && sudo mariadb-dump --defaults-file=/etc/mysql/backup.cnf --single-transaction --no-data phones; }
-  sums()    { local s; s=$(awk '/phones(_test)?\.staff/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) print $i }' "$W/restore.txt"); [ "$(wc -l <<< "$s")" -ge 2 ] && [ "$(tail -n 2 <<< "$s" | sort -u | wc -l)" = 1 ]; }
+  # в записи обе таблицы, рабочая и проверочная, и суммы у них одинаковые
+  sum()     { awk -v t="$1" '{ for (i = 1; i < NF; i++) if ($i == t) for (j = i + 1; j <= NF; j++) if ($j ~ /^[0-9]+$/) { v = $j; break } } END { print v }' "$W/restore.txt"; }
+  sums()    { [ -n "$(sum phones.staff)" ] && [ "$(sum phones.staff)" = "$(sum phones_test.staff)" ]; }
+  # пароль dump и дамп живут каждый в одном месте
+  DPW=$(sudo sed -nE 's/^[[:space:]]*password[[:space:]]*=[[:space:]]*"?([^"]*[^"[:space:]])"?[[:space:]]*$/\1/p' /etc/mysql/backup.cnf 2>/dev/null | head -n 1)
+  dpwcopy() { printf '%s\n' "$DPW" | sudo timeout 20 grep -RqsF --exclude=.bash_history -f - /home ||
+    [ -n "$(printf '%s\n' "$DPW" | sudo timeout 20 grep -RlsF --exclude-dir="${DD##*/}" -f - /etc /tmp /var/tmp /srv /opt /var/www 2>/dev/null | while read -r f; do sudo find "$f" -perm /004; done)" ]; }
+  dcopies() { sudo timeout 20 grep -rlsI -m 1 --exclude-dir=db -e '^-- MariaDB dump' /home /tmp /var/tmp /var/www /opt /srv/backup 2>/dev/null | grep -q .; }
+  single()  { [ -n "$DPW" ] && ! dpwcopy && ! dcopies; }
 fi
 if [ "$NODE" = u-1 ]; then
   CNF=/srv/phones/db.cnf
@@ -68,31 +99,41 @@ if [ "$NODE" = u-1 ]; then
   db()      { sudo timeout 10 mariadb --defaults-file=$CNF --connect-timeout=5 -N -B -e "$1" 2>/dev/null; }
   # файл с паролем: root и группа www-data, посторонним и на запись закрыт, владеет им не www-data
   shutf()   { sudo test -s $CNF && [ -z "$(sudo find $CNF \( -perm /027 -o ! -user root \))" ] && sudo -u www-data cat $CNF && [ -z "$(sudo find /srv/phones -maxdepth 0 \( -perm /002 -o -user www-data -perm /200 -o -group www-data -perm /020 \))" ]; }
-  # пароля нет ни в папках сайтов, ни в файлах, открытых всем
-  nocopy()  { [ -n "$PW" ] || return 1; ! printf '%s\n' "$PW" | sudo timeout 10 grep -RqsF -f - /var/www &&
-    [ -z "$(printf '%s\n' "$PW" | sudo timeout 20 grep -RlsF -f - /home /tmp /srv /etc/nginx /etc/php 2>/dev/null | while read -r f; do sudo find "$f" -perm /004; done)" ]; }
+  # пароля нет ни в папках сайтов, ни в домашних папках (история команд тоже там), ни в файлах, открытых всем, ни в истории git
+  ingit()   { local g; for g in $(sudo find /srv/phones /var/www /home -maxdepth 4 -name .git -type d 2>/dev/null); do
+      [ -z "$(sudo timeout 10 git -c safe.directory='*' --git-dir="$g" log --all --oneline -S"$PW" 2>/dev/null)" ] || return 0; done; return 1; }
+  nocopy()  { [ -n "$PW" ] || return 1; ! printf '%s\n' "$PW" | sudo timeout 10 grep -RqsF -f - /var/www /home /root/.bash_history &&
+    [ -z "$(printf '%s\n' "$PW" | sudo timeout 20 grep -RlsF -f - /tmp /var/tmp /srv /etc /opt 2>/dev/null | while read -r f; do sudo find "$f" -perm /004; done)" ] && ! ingit; }
   reads()   { db 'SELECT login FROM phones.staff' | grep -qx anna; }
   narrow()  { local g; g=$(db 'SHOW GRANTS' | sed 's/ IDENTIFIED.*//' | grep -v 'GRANT USAGE '); [ -n "$g" ] && ! grep -qvE '^GRANT SELECT ON `phones`\.' <<< "$g"; }
   nocsv()   { [ -z "$(sudo find /srv/phones /var/www -type f ! -name db.cnf -exec grep -lE '^(anna|oleg|ivan);' {} +)" ]; }
   indb()    { grep -qEi 'mysqli|PDO' /var/www/phones/index.php; }
+  # текст ошибки базы - в журнал, а не посетителю: в нём имена и адреса
+  FPM=$(ls -d /etc/php/*/fpm 2>/dev/null | sort -V | tail -n 1)
+  quiet()   { ! grep -qiE "^[^/#]*(ini_set\\(['\"]display_errors['\"], *['\"]?(1|on|true|yes|std)|var_dump|print_r|(echo|print|die|exit)[^;]*(\\\$e\\b|getMessage|connect_error|->error))" /var/www/phones/index.php &&
+    ! sudo grep -qsiE '^[[:space:]]*(display_errors[[:space:]]*=|php_(admin_)?(flag|value)\[display_errors\][[:space:]]*=)[[:space:]]*"?(on|1|true|yes|std)' "$FPM/php.ini" "$FPM"/pool.d/*.conf "$FPM"/conf.d/*.ini; }
   live()    { local b; b=$(page -w '\n%{http_code}\n'); grep -q '^200$' <<< "$b" && grep -q '^[[:space:]]*Phones' <<< "$b" && grep -q 'anna.*101' <<< "$b" && ! grep -q '<?php' <<< "$b"; }
 fi
 
 task 1 class u-2 "Установить и осмотреться"
-chk "MariaDB работает и запустится после перезагрузки" "sudo systemctl enable --now mariadb. Не запускается - sudo journalctl -u mariadb -n 20. Пока база стоит, красные почти все пункты ниже" eval 'up && systemctl -q is-enabled mariadb'
+chk "MariaDB работает и запустится после перезагрузки" "sudo systemctl enable --now mariadb. Не запускается - sudo journalctl -u mariadb -n 20. Пока база стоит, красные почти все пункты ниже" eval 'systemctl -q is-active mariadb && systemctl -q is-enabled mariadb'
+chk "root входит в базу через sudo" "Служба стоит - сначала пункт выше. Работает, а sudo mariadb отвечает Access denied - у root сменили способ входа. Войдите с его паролем, mariadb -u root -p, и верните: ALTER USER 'root'@'localhost' IDENTIFIED VIA unix_socket. Пока входа нет, красные почти все пункты ниже" up
+chk "База спрашивает пароли и права" "В настройках skip-grant-tables: с ним входит кто угодно и может всё. grep -rn skip.grant /etc/mysql - строку удалить, потом restart" eval '[ -n "$CONF" ] && [ "$(now skip_grant_tables)" != ON ] && [ "$(conf skip-grant-tables)" != TRUE ]'
 chk "root входит только через sudo, без пароля" "root.txt: команда без sudo, потом с sudo" order "$W/root.txt" 'ERROR (1698|1045)' '^root@localhost'
 chk "where.txt: где были данные и какой адрес слушала база" "SELECT @@version, @@datadir, @@bind_address до переноса, шаг 1.3" has "$W/where.txt" '/var/lib/mariadb/ .*127\.0\.0\.1'
 task 2 class u-2 "Данные на свой диск"
 chk "Данные лежат на диске /srv/db" "sudo mariadb -e 'SELECT @@datadir'; findmnt /srv/db. datadir в 90-office.cnf, раздел [mariadbd]" eval 'up && ondisk "$(now datadir)" && same datadir datadir'
 chk "apparmor.txt: база не запустилась из-за профиля" "sudo journalctl -k -g 'DENIED.*mariadbd'" has "$W/apparmor.txt" 'DENIED.*mariadbd.*/srv/db'
 chk "AppArmor по-прежнему держит базу" "sudo aa-status: mariadbd в списке enforce. Нужные папки - в /etc/apparmor.d/local/mariadbd, выключать профиль не надо" eval 'up && locked'
-chk "Без диска /srv/db служба не запустится" "sudo systemctl edit mariadb: раздел [Unit], RequiresMountsFor=/srv/db" disk
+chk "Разрешения AppArmor - две строки про свою папку в local/" "Файл пакета /etc/apparmor.d/mariadbd не правим, строк с /srv там быть не должно. В local/mariadbd - только папка данных, а не /** и не весь /srv" eval 'up && aaown'
+chk "Без диска /srv/db служба не запустится" "sudo systemctl edit mariadb: раздел [Unit], RequiresMountsFor=/srv/db. Файл писали сами, а не через edit - sudo systemctl daemon-reload" disk
 chk "Служба ждёт сеть" "Там же: Wants=network-online.target и After=network-online.target. Без них база после перезагрузки может не найти адрес 10.20.0.12" net
-chk "Старой копии данных нет" "Сначала убедитесь, что @@datadir - /srv/db/mariadb/, потом удалите /var/lib/mariadb" eval 'up && ondisk "$(now datadir)" && ! sudo test -d /var/lib/mariadb/mysql'
+chk "Старых данных и копий папки базы нет" "Сначала убедитесь, что @@datadir - /srv/db/mariadb/. Потом sudo find / -xdev -name ibdata1: всё, что не в папке данных, удалите вместе с папкой" eval 'up && ondisk "$(now datadir)" && ! strays'
+chk "Папка данных закрыта от посторонних" "Хозяин - mysql, остальным внутрь нельзя: sudo chmod -R o-rwx /srv/db/mariadb. Permission denied при верном хозяине лечат не правами, а строкой в AppArmor" eval 'up && shutd'
 task 3 class u-2 "Три двери"
-chk "База слушает 10.20.0.12, и после перезапуска тоже" "sudo ss -ltn 'sport = :3306'; bind-address = 10.20.0.12 в 90-office.cnf, раздел [mariadbd], потом restart" eval 'up && listens && bindok'
-chk "Порт 3306 открыт для 10.20.0.1" "sudo ufw status numbered: разрешение для 10.20.0.1, запрета выше него нет. Шаг 3.2" door
-chk "Больше никому 3306 не открыт" "Правила для сети, туннеля, служебной сети и Anywhere удалите: sudo ufw delete НОМЕР" narrow
+chk "База слушает 10.20.0.12, и после перезапуска тоже" "sudo ss -ltn 'sport = :3306'; bind-address = 10.20.0.12 в 90-office.cnf, раздел [mariadbd], потом restart. Адресом, а не именем: при загрузке имя может ещё не находиться" eval 'up && listens && bindok'
+chk "Порт 3306 открыт для 10.20.0.1" "sudo ufw status numbered: разрешение для 10.20.0.1 на адрес 10.20.0.12, запрета выше него нет. Шаг 3.2" door
+chk "Больше никому и ничего лишнего не открыто" "Правила для сети, туннеля, служебной сети и Anywhere удалите: sudo ufw delete НОМЕР. Правило для 10.20.0.1 - только порт 3306, а не все порты" narrow
 task 3 class u-1 "Три двери"
 chk "doors.txt: молчание, отказ, нет учётной записи" "Команда try три раза, с tee -a: до правила ufw, до bind-address и после" eval 'order "$W/doors.txt" "timed out|\(110\)" "refused|\(11[15]\)" && order "$W/doors.txt" "refused|\(11[15]\)" "1130"'
 task 3 class u-3 "Три двери"
@@ -101,38 +142,42 @@ task 4 class u-2 "База и две учётные записи"
 chk "В таблице phones.staff три человека с телефонами" "sudo mariadb -t -e 'SELECT * FROM phones.staff'" staff
 chk "phones входит только с 10.20.0.1" "SELECT user, host FROM mysql.user. Лишние записи с другим узлом удалите: DROP USER 'phones'@'УЗЕЛ'" app
 chk "phones может только читать" "SHOW GRANTS FOR 'phones'@'10.20.0.1'. Лишнее: REVOKE ALL PRIVILEGES, GRANT OPTION FROM ..., потом GRANT SELECT" eval 'app && appg'
-chk "dump входит только с самой u-2 и ничего не меняет" "'dump'@'localhost': SELECT, SHOW VIEW, TRIGGER на phones.*" dumpu
-chk "Входа для всех нет" "SELECT user, host FROM mysql.user: ни узла %, ни пустого имени, root - только localhost, без пароля не войти" clean
+chk "dump входит только с самой u-2 и ничего не меняет" "'dump'@'localhost': SELECT, SHOW VIEW, TRIGGER на phones.* и ничего на *.*. Лишнее: REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'dump'@'localhost', потом GRANT заново" dumpu
+chk "Входа для всех нет" "SELECT user, host FROM mysql.user: ни узла %, ни пустого имени, root - только localhost, у каждой записи есть пароль" clean
+chk "У root нет пароля, других администраторов нет" "Пароль root не нужен: ALTER USER 'root'@'localhost' IDENTIFIED VIA unix_socket. Записи с правами на *.*, кроме root: SHOW GRANTS FOR ..., потом DROP USER" eval 'up && ! rootpw && [ -z "$(admins)" ]'
+chk "Паролей нет в истории команд и в файлах лабы" "Пароль в команде остаётся в ~/.bash_history, а файлы в ~/labs читают все. Смените его в консоли базы: ALTER USER ... IDENTIFIED BY '...'; новый впишите в файл через nano" eval 'up && ! leaked'
 chk "users.txt: права записаны, хешей паролей нет" "Команда из шага 4.4 вместе с sed" eval 'has "$W/users.txt" "SELECT ON .phones..*TO .phones" && has "$W/users.txt" "TO .dump" && ! has "$W/users.txt" "\*[0-9A-F]{40}"'
 task 5 class u-1 "Права проверяют отказом"
 chk "Файл с паролем закрыт, но www-data его читает" "sudo chown root:www-data и sudo chmod 640 для $CNF. Папке - root и 755" shutf
-chk "Пароля нет в папке сайта и в файлах, открытых всем" "Пароль - только в $CNF. Копии удалите, пароль смените: ALTER USER" nocopy
+chk "Пароля нет в папке сайта, в домашней папке и в файлах, открытых всем" "Пароль - только в $CNF. Найти: sudo grep -rlF 'ПАРОЛЬ' /var/www /home /srv /etc /tmp. Копии удалите. Пароль был в команде или в git - смените его: ALTER USER на u-2, потом $CNF" nocopy
 chk "С этим паролем база пускает" "sudo mariadb --defaults-file=$CNF -e 'SELECT * FROM phones.staff'. Код ошибки сравните с таблицей из задания 3" reads
 chk "Больше чтения приложению ничего нельзя" "Сначала пункт выше: без входа права не посмотреть. Потом SHOW GRANTS: только SELECT на phones" narrow
 chk "rights.txt: чтение прошло, три отказа" "Цикл из шага 5.3" eval 'has "$W/rights.txt" "anna" && has "$W/rights.txt" "ERROR 1142.*INSERT" && has "$W/rights.txt" "ERROR 1142.*DROP" && has "$W/rights.txt" "ERROR 1142.*user"'
 task 6 class u-1 "Справочник ходит в базу"
 chk "Справочник отвечает 200 и показывает телефоны" "Сначала задание 5. Потом sudo tail -n 1 /var/log/nginx/phones.error.log. Class mysqli not found - нет пакета php8.5-mysql" eval '[ -n "$PW" ] && live'
 chk "Телефоны берутся из базы" "/var/www/phones/index.php: программа из шага 6.2" indb
+chk "Ошибку базы посетитель не видит" "В index.php: error_log(...) в журнал, посетителю - Sorry, no database. display_errors в программе и в настройках PHP выключен" eval 'indb && quiet'
 chk "Старого списка телефонов на диске нет" "Сначала справочник должен работать. Потом sudo rm /srv/phones/staff.csv, копии тоже" eval 'live && indb && nocsv'
 task 6 class u-3 "Справочник ходит в базу"
-chk "after.txt: люди и телефоны те же" "before.txt снимают до переезда, after.txt - после: curl -s https://$PHONES/" eval 'has "$W/after.txt" "anna.*101" && has "$W/before.txt" "anna.*101" && diff <(tr -d " \r" < "$W/before.txt" | sort) <(tr -d " \r" < "$W/after.txt" | sort)'
+chk "after.txt: люди и телефоны те же" "before.txt снимают до переезда, after.txt - после: curl -s https://$PHONES/. Забыли before.txt - страница есть в записи прошлого занятия: sed -n '/^Phones/,/^Your address/p' ~/labs/14/php.txt" eval 'has "$W/after.txt" "anna.*101" && has "$W/before.txt" "anna.*101" && diff <(tr -d " \r" < "$W/before.txt" | sort) <(tr -d " \r" < "$W/after.txt" | sort)'
 task 7 class u-2 "Копия базы"
 chk "Файл с паролем dump читает только root, пароль верный" "sudo chmod 600 /etc/mysql/backup.cnf. Проверка: sudo mariadb-dump --defaults-file=/etc/mysql/backup.cnf --no-data phones" cnf
 chk "Дамп целый: таблица, данные и последняя строка" "sudo tail -n 1 $DUMP: -- Dump completed on ... Снимите дамп заново, шаг 7.2" dumpok
 chk "Дамп лежит на диске /srv/backup, посторонним закрыт" "sudo chmod 700 /srv/backup/db; findmnt /srv/backup" eval 'dumpok && closed && [ "$(sudo findmnt -n -o TARGET -T $DUMP)" = /srv/backup ]'
+chk "Пароль dump и дамп - каждый в одном месте" "Пароль - только в /etc/mysql/backup.cnf, дамп - только в /srv/backup/db. Копии из домашней папки, /tmp и /etc удалите: sudo grep -rlE 'MariaDB dump|ПАРОЛЬ' /home /tmp /etc" eval 'dumpok && single'
 chk "dump.txt: удача и неудача" "Последняя строка дампа, потом код команды с ошибкой в имени базы" eval 'has "$W/dump.txt" "^-- Dump completed" && has "$W/dump.txt" "^([^-].*)?[1-9]$"'
 task 8 class u-2 "Восстановить и сравнить"
-chk "restore.txt: контрольные суммы двух таблиц совпали" "CHECKSUM TABLE phones.staff, phones_test.staff. Разные - таблицу меняли после дампа: снимите дамп и повторите" sums
+chk "restore.txt: контрольные суммы двух таблиц совпали" "В записи должны быть обе: CHECKSUM TABLE phones.staff, phones_test.staff. Разные - таблицу меняли после дампа: снимите дамп и повторите" sums
 chk "Рабочая таблица на месте, проверочной базы нет" "sudo sh -c 'mariadb phones < $DUMP', DROP DATABASE phones_test" eval 'staff && [ "$(sql "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = \"phones\"")" = 1 ] && [ -z "$(sql "SHOW DATABASES LIKE \"phones\_test\"")" ] && [ -s "$W/restore.txt" ]'
 task 8 class u-3 "Восстановить и сравнить"
-chk "drop.txt: 503 без таблицы, потом 200" "curl с -w до восстановления и после" order "$W/drop.txt" '^50[0-9]$' '^200$'
+chk "drop.txt: 503 без таблицы, потом 200" "curl -s -w '%{http_code}\\n' с tee -a: первый раз без таблицы, второй после восстановления" order "$W/drop.txt" '^50[0-9]([^0-9]|$)' '^200$'
 task 9 class u-2 "Утро после коллеги"
 chk "База запускается, в настройках нет ошибок" "Поломку запускали? sudo ~/lsa-labs/files/15/break.sh 9. Потом sudo journalctl -u mariadb -n 20 и файлы в /etc/mysql/mariadb.conf.d" eval '[ -e "$MARK/15-9" ] && up && conf_ok'
 chk "База снова слушает 10.20.0.12" "sudo ss -ltn 'sport = :3306' и bind-address в файлах настроек" eval '[ -e "$MARK/15-9" ] && listens && bindok'
 chk "Приложение снова может войти" "SELECT user, host FROM mysql.user: у phones узел 10.20.0.1. Создавали запись заново - верните GRANT SELECT" eval '[ -e "$MARK/15-9" ] && app && [ -n "$(grants phones "$APPH")" ]'
 task 9 class u-3 "Утро после коллеги"
 chk "Справочник отвечает 200" "Причина на u-1: sudo tail -n 1 /var/log/nginx/phones.error.log" eval '[ "$(page -o /dev/null -w "%{http_code}")" = 200 ] && [ -s "$W/drop.txt" ] && page | grep -q anna'
-chk "В failures.md есть запись об опечатке" "Какая настройка не дала базе запуститься? ~/labs/15/failures.md" note 'conections'
+chk "В failures.md есть запись об опечатке" "Какая настройка не дала базе запуститься? ~/labs/15/failures.md" note 'con+ections'
 chk "В failures.md есть запись об адресе" "Какой адрес слушала база?" note '127\.0\.0\.1|localhost|bind[-_]address'
 chk "В failures.md есть запись об учётной записи" "Какой узел стоял у phones?" note '10\.20\.0\.11([^0-9]|$)'
 

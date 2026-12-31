@@ -8,10 +8,10 @@ PHONES=phones.office.internal IP=10.20.0.1
 page()    { curl -s -m 10 -kL --resolve "$PHONES:443:$IP" --resolve "$PHONES:80:$IP" "$@" "https://$PHONES/"; }
 # расшифрованные копии: файлы, которым место только в /etc, /srv/phones и /srv/backup/db
 loose()   { sudo timeout 30 find /root /home /tmp /var/tmp /opt /srv /srv/share /srv/backup /mnt -xdev \( -name 'users*.sql*' -o -name '*phones*.sql*' -o -name db.cnf -o -name backup.cnf -o -name wg0.conf -o -name wg0.key -o -name office.key -o -name 'u-1.tar*' -o -name shadow -o -name 'ssh_host_*_key' \) \
-            ! -path '/srv/phones/*' ! -path '/srv/backup/db/*' 2>/dev/null | grep -q .; }
+            ! -path '/srv/phones/*' ! -path '/srv/backup/db/*' ! -path '/root/catchup-*' 2>/dev/null | grep -q .; }
 # архив с настройками и ключами под любым именем: узнаём по тому, что внутри
 tarred()  { local f; while read -r f; do sudo timeout 10 tar -tf "$f" 2>/dev/null | grep -qE '(^|/)(etc/(wireguard|shadow|ssh/ssh_host)|srv/phones/db\.cnf)' && return 0; done \
-            < <(sudo timeout 30 find /root /home /tmp /var/tmp /opt /mnt /srv/courier /srv/share /srv/office -xdev -type f -size +20k ! -path '*/.git/*' ! -path '/srv/courier/restic/*' 2>/dev/null | head -n 200); return 1; }
+            < <(sudo timeout 30 find /root /home /tmp /var/tmp /opt /mnt /srv/courier /srv/share /srv/office -xdev -type f -size +20k ! -path '*/.git/*' ! -path '/root/catchup-*' ! -path '/srv/courier/restic/*' 2>/dev/null | head -n 200); return 1; }
 # закрытая половина ключа не на своём месте. $1 - открытые ключи, $2 - файл, где ей лежать можно
 stray()   { local f k; [ -n "$1" ] || return 1; while read -r f; do [ "$f" != "${2:-}" ] || continue; k=$(sudo cat "$f" | ssh-keygen -y -P '' -f /dev/stdin 2>/dev/null | awk '{ print $2 }'); [ -n "$k" ] && grep -qF "$k" <<< "$1" && return 0; done \
             < <(sudo timeout 30 grep -rlsE --exclude-dir=restic 'BEGIN OPENSSH PRIVATE KEY' /root /home /tmp /var/tmp /opt /mnt /srv/courier /srv/share /srv/office /srv/backup 2>/dev/null | head -n 50); return 1; }

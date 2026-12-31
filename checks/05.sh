@@ -15,7 +15,7 @@ reset()  { # пароль сменили в той загрузке, где ра
 }
 emerg()  { [ -n "$(boots -t systemd -g '^Started emergency\.service')" ]; }
 repaired() { emerg && ! grep -q '^[^#].*/srv/old' /etc/fstab && sudo findmnt --verify && ! sudo findmnt --verify 2>&1 | grep -qE '\[E\]' && [ "$(systemctl is-system-running)" = running ]; }
-aptlog() { zgrep -hE "$1" /var/log/apt/history.log*; }
+aptlog() { zgrep -ahE "$1" /var/log/apt/history.log*; }
 upgraded() { aptlog '^Commandline: .*\b(full-upgrade|dist-upgrade)\b' | grep -q .; }
 healthy()  { upgraded && [ -z "$(systemctl --failed --no-legend --plain)" ]; }
 policy() { # автообновления включены, без самовольной перезагрузки, ядро не трогают

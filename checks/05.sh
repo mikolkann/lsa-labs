@@ -14,7 +14,9 @@ reset()  { # пароль сменили в той загрузке, где ра
   [ -n "$a" ] && [ -n "$b" ] && grep -qxF "$a" <<< "$b"
 }
 emerg()  { [ -n "$(boots -t systemd -g '^Started emergency\.service')" ]; }
-repaired() { emerg && ! grep -q '^[^#].*/srv/old' /etc/fstab && sudo findmnt --verify && ! sudo findmnt --verify 2>&1 | grep -qE '\[E\]' && [ "$(systemctl is-system-running)" = running ]; }
+# сетевую папку из занятия 12 root может не прочитать (Permission denied): к /etc/fstab это не относится
+verified() { sudo findmnt --verify 2>&1 | awk 'FNR == NR { if ($3 ~ /^(nfs4?|cifs)$/) net[$2]; next } { seen = 1 } /^\// { t = $1 } /\[E\]/ && !(t in net) { bad = 1 } /parse error at|[1-9][0-9]* parse error/ { bad = 1 } END { exit bad || !seen }' /etc/fstab -; }
+repaired() { emerg && ! grep -q '^[^#].*/srv/old' /etc/fstab && verified && [ "$(systemctl is-system-running)" = running ]; }
 aptlog() { zgrep -ahE "$1" /var/log/apt/history.log*; }
 upgraded() { aptlog '^Commandline: .*\b(full-upgrade|dist-upgrade)\b' | grep -q .; }
 healthy()  { upgraded && [ -z "$(systemctl --failed --no-legend --plain)" ]; }

@@ -25,7 +25,7 @@ case "$N" in
         if ! grep -qE '^ignoreip.*192\.168\.83\.13' "$JAIL"; then sed -i -E '/^ignoreip/ s/$/ 192.168.83.13/' "$JAIL"; systemctl reload fail2ban; fi
       else
         [ -e "$SSHF" ] || cp -p "$OLD/30-office.conf" "$SSHF"
-        has tree || DEBIAN_FRONTEND=noninteractive apt-get install -y -q tree > /dev/null
+        has tree || DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -q tree > /dev/null
       fi
       sshd -t && systemctl reload ssh
       rm -rf "$OLD"
@@ -63,6 +63,10 @@ case "$N" in
     if [ -s "$MARK/17-9" ]; then
       old=$(cut -d' ' -f2 "$MARK/17-9")
       now=$(g rev-parse HEAD)
+      if [ -n "$(g status --porcelain --untracked-files=no)" ]; then
+        f="$H/ansible-$(date +%H%M%S).diff"; g diff HEAD | as tee "$f" > /dev/null
+        echo "Незаписанные правки сохранены в $f"
+      fi
       g reset -q --hard "$old"
       echo "Репозиторий снова как до поломки. То, что было сейчас, - в коммите $(cut -c1-7 <<< "$now")"
     fi

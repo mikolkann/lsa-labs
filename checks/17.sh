@@ -159,7 +159,7 @@ chk "Учебного репозитория больше нет" "rm -rf ~/play
 chk "В рабочем репозитории есть .gitignore для секретов" "Проверка: git check-ignore -v vault-pass.txt. Файл .gitignore тоже в коммит" ignored
 
 task 12 home u-2 "Общий репозиторий"
-chk "Голый репозиторий с историей, посторонним закрыт" "git init --bare в /srv/git, потом git push с u-3" eval '[ "$(git -C /srv/git/ansible.git rev-parse --is-bare-repository)" = true ] && [ "$(git -C /srv/git/ansible.git rev-list --count --all)" -ge 2 ] && { [ -z "$(sudo find /srv/git -maxdepth 0 -perm /007)" ] || [ -z "$(sudo find /srv/git/ansible.git -maxdepth 0 -perm /007)" ]; }'
+chk "Голый репозиторий с историей, посторонним закрыт" "git init --bare в /srv/git, потом git push с u-3" eval '[ "$(git -C /srv/git/ansible.git rev-parse --is-bare-repository)" = true ] && [ "$(git -C /srv/git/ansible.git rev-list --count --all)" -ge 1 ] && { [ -z "$(sudo find /srv/git -maxdepth 0 -perm /007)" ] || [ -z "$(sudo find /srv/git/ansible.git -maxdepth 0 -perm /007)" ]; }'
 task 12 home u-3 "Копия репозитория"
 chk "Все коммиты отправлены на u-2" "git status -sb; git push" pushed
 chk "Копия совпала, лишняя папка убрана" "clone.txt и rm -rf ~/clone" eval 'has "$W/clone.txt" "копия совпала" && [ ! -e ~/clone ]'

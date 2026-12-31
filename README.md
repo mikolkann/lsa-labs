@@ -47,5 +47,6 @@ git clone https://github.com/mikolkann/lsa-labs.git ~/lsa-labs
 | 13 | [VPN WireGuard](tasks/13.md) |
 | 14 | [Веб: Nginx, прокси, PHP-FPM, HTTPS](tasks/14.md) |
 | 15 | [MariaDB](tasks/15.md) |
+| 16 | [Резервные копии](tasks/16.md) |
 
 Рассчитано на Ubuntu Server 26.04 и стенд курса.

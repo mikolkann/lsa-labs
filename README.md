@@ -46,5 +46,6 @@ git clone https://github.com/mikolkann/lsa-labs.git ~/lsa-labs
 | 12 | [Общие папки: NFS и Samba](tasks/12.md) |
 | 13 | [VPN WireGuard](tasks/13.md) |
 | 14 | [Веб: Nginx, прокси, PHP-FPM, HTTPS](tasks/14.md) |
+| 15 | [MariaDB](tasks/15.md) |
 
 Рассчитано на Ubuntu Server 26.04 и стенд курса.

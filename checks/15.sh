@@ -119,7 +119,7 @@ task 7 class u-2 "Копия базы"
 chk "Файл с паролем dump читает только root, пароль верный" "sudo chmod 600 /etc/mysql/backup.cnf. Проверка: sudo mariadb-dump --defaults-file=/etc/mysql/backup.cnf --no-data phones" cnf
 chk "Дамп целый: таблица, данные и последняя строка" "sudo tail -n 1 $DUMP: -- Dump completed on ... Снимите дамп заново, шаг 7.2" dumpok
 chk "Дамп лежит на диске /srv/backup, посторонним закрыт" "sudo chmod 700 /srv/backup/db; findmnt /srv/backup" eval 'dumpok && closed && [ "$(sudo findmnt -n -o TARGET -T $DUMP)" = /srv/backup ]'
-chk "dump.txt: удача и неудача" "Последняя строка дампа, потом код команды с ошибкой в имени базы" eval 'has "$W/dump.txt" "^-- Dump completed" && has "$W/dump.txt" "[1-9]$"'
+chk "dump.txt: удача и неудача" "Последняя строка дампа, потом код команды с ошибкой в имени базы" eval 'has "$W/dump.txt" "^-- Dump completed" && has "$W/dump.txt" "^([^-].*)?[1-9]$"'
 task 8 class u-2 "Восстановить и сравнить"
 chk "restore.txt: контрольные суммы двух таблиц совпали" "CHECKSUM TABLE phones.staff, phones_test.staff. Разные - таблицу меняли после дампа: снимите дамп и повторите" sums
 chk "Рабочая таблица на месте, проверочной базы нет" "sudo sh -c 'mariadb phones < $DUMP', DROP DATABASE phones_test" eval 'staff && [ "$(sql "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = \"phones\"")" = 1 ] && [ -z "$(sql "SHOW DATABASES LIKE \"phones\_test\"")" ] && [ -s "$W/restore.txt" ]'

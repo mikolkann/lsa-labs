@@ -14,7 +14,7 @@ if [ "$NODE" = u-2 ]; then
   CONF=$(sudo -u mysql /usr/sbin/mariadbd --help --verbose 2> /dev/null)
   CERR=$(sudo -u mysql /usr/sbin/mariadbd --help --verbose 2>&1 > /dev/null | grep ERROR)
   now()     { awk -F'\t' -v k="$1" '$1 == k { print $2 }' <<< "$NOW"; }
-  conf()    { awk -v k="$1" '$1 == k { v = $2 } END { print v }' <<< "$CONF"; }
+  conf()    { awk -v k="$1" '$1 == k { $1 = ""; sub(/^ +/, ""); v = $0 } END { print v }' <<< "$CONF"; }
   same()    { [ -n "$(now "$1")" ] && [ "$(now "$1")" = "$(conf "$2")" ]; }
   conf_ok() { [ -n "$CONF" ] && [ -z "$CERR" ]; }
   up()      { systemctl -q is-active mariadb && [ -n "$NOW" ]; }
@@ -26,7 +26,8 @@ if [ "$NODE" = u-2 ]; then
   # адрес карты: ждать сеть. Слушает все адреса - ждать нечего
   net()     { [[ "$(conf bind-address)" =~ ^(0\.0\.0\.0|\*|::)$ ]] || { unit After network-online.target && { unit Wants network-online.target || unit Requires network-online.target; }; }; }
   listens() { ss -ltnH 'sport = :3306' | grep -qE '(10\.20\.0\.12|0\.0\.0\.0|\*|\[::\]):3306 '; }
-  bindok()  { [[ ",$(conf bind-address)," =~ ,(10\.20\.0\.12|0\.0\.0\.0|\*|::), ]]; }
+  # список адресов база принимает только без пробелов и без 0.0.0.0 внутри
+  bindok()  { [[ "$(conf bind-address)" =~ ^(0\.0\.0\.0|\*|::|([0-9.]+,)*10\.20\.0\.12(,[0-9.]+)*)$ ]]; }
   FW=$(sudo ufw status verbose 2>/dev/null)
   fw()      { grep -qE "$1" <<< "$FW"; }
   # все правила, под которые попадает порт 3306: сам порт, список, диапазон или все порты сразу

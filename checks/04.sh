@@ -41,6 +41,12 @@ lvmlog() { sudo grep -rhs '^description' /etc/lvm/archive | grep -qE "$1"; }
 undone() { lvmlog 'lvcreate .*(-s|--snapshot)' && lvmlog 'lvconvert --merge' && ! sudo lvs --noheadings -o origin vg_data | grep -q '[a-z]' && mnt /srv/db ext4; }
 swapf()  { swapon --show=NAME --noheadings | grep -qx /swapfile && mode /swapfile '600 root' && awk '!/^#/ && $3 == "swap"' /etc/fstab | grep -q '^/swapfile '; }
 moved()  { lvmlog 'pvmove' && lvmlog 'vgreduce' && share5 && mnt /srv/db ext4 && ! sudo pvs --noheadings -o pv_name | grep -q unknown; }
+r5lvl()  { [ "$(cat "/sys/block/$(basename "$(src /srv/raid5)")/md/level")" = raid5 ]; }
+r5new()  { # все диски в строю; при сборке из трёх последний получает номер 3, поэтому замена - это номер от 4
+  local m; m=$(basename "$(src /srv/raid5)") && r5lvl && [ "$(cat "/sys/block/$m/md/degraded")" = 0 ] &&
+    sudo mdadm --detail "/dev/$m" | awk '/active sync/ && $1 >= 4 {ok = 1} END {exit !ok}'
+}
+r5sum()  { mountpoint -q /srv/raid5 && [ "$(grep -c ' /srv/raid5/' "$W/raid5.sha256")" -ge 2 ] && sha256sum -c --quiet "$W/raid5.sha256"; }
 
 task 1 class u-2 "Найти новые диски"
 chk "disks.txt: диски, размеры и места" "У lsblk можно выбрать колонки: NAME, SIZE, HCTL" has "$W/disks.txt" '^sd[a-z] +5G +[0-9]+:0:0:[1-4]'
@@ -88,3 +94,7 @@ task 15 home u-2 "Файл подкачки"
 chk "/swapfile включён, права 600, записан в /etc/fstab" "swapon --show, ls -l /swapfile" swapf
 task 16 star u-2 "Замена диска под томами"
 chk "Тома переехали на новый диск, старый выведен из группы" "По порядку: vgextend, pvmove, vgreduce, pvremove" moved
+task 17 star u-2 "RAID 5"
+chk "/srv/raid5 лежит на RAID 5" "findmnt /srv/raid5, cat /proc/mdstat" r5lvl
+chk "Сломанный диск заменён, все диски в строю" "Новый диск: mdadm --add, потом mdadm --wait" r5new
+chk "Файлы после замены те же" "raid5.sha256 записан до поломки, шаг 17.3" r5sum

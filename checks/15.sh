@@ -187,9 +187,20 @@ chk "Базе отдано 256 МБ, и после перезапуска тож
 task 12 home u-2 "Кто кого ждёт"
 chk "locks.txt: кто ждёт и кто держит" "Запрос из шага 12.3, пока второе окно висит" eval 'has "$W/locks.txt" "^\| +[0-9]+ \| UPDATE .*\| +[0-9]+ \|" && has "$W/locks.txt" "Sleep"'
 chk "Учебной базы play нет" "DROP DATABASE play" eval 'up && [ -s "$W/locks.txt" ] && [ -z "$(sql "SHOW DATABASES LIKE \"play\"")" ]'
-task 13 star u-2 "PostgreSQL"
-chk "pg.txt: база и копия совпали" "pg_dump -Fc, pg_restore в другую базу, шаг 14.2" eval '[ "$(grep -cE "^(pgphones|pg_test)\|" "$W/pg.txt")" = 2 ] && [ "$(cut -d"|" -f2- "$W/pg.txt" | sort -u | wc -l)" = 1 ]'
-task 14 star u-2 "PostgreSQL: уборка"
+task 13 home u-3 "Туннель -L"
+chk "tunnel.txt: напрямую закрыто, через туннель видна таблица" "Сначала nc на 10.20.0.12, потом mariadb -h 127.0.0.1 -P 3307, шаг 13.4" eval 'order "$W/tunnel.txt" "timed out" "phones@(u-1|10\.20\.0\.1|gateway).*anna"'
+chk "Туннель закрыт, клиент базы удалён" "Ctrl+C в окне с ssh -N -L; sudo apt purge --autoremove mariadb-client" eval '[ -s "$W/tunnel.txt" ] && [ -z "$(ss -ltnH "sport = :3307")" ] && ! dpkg -s mariadb-client 2>/dev/null | grep -q "^Status: install ok"'
+task 14 home u-1 "Туннель -R"
+chk "reverse.txt: порт 9000 только для самой u-1, страница с u-3" "Шаг 14.3 при открытом туннеле" eval 'has "$W/reverse.txt" "127\.0\.0\.1:9000" && has "$W/reverse.txt" "черновик"'
+chk "Туннель закрыт, запрет снят" "Ctrl+C на u-3; удалить 15-tunnels.conf, sshd -t, reload, шаг 14.7" eval '[ -s "$W/reverse.txt" ] && [ -z "$(ss -ltnH "sport = :9000")" ] && sudo sshd -T | grep -qx "allowtcpforwarding yes"'
+task 14 home u-3 "Туннель -R: запрет"
+chk "forbid.txt: сервер отказал в туннеле" "AllowTcpForwarding no на u-1, reload, потом новый ssh -R, шаг 14.6" has "$W/forbid.txt" 'remote port forwarding failed'
+chk "На u-3 запрета нет, страница и туннели закрыты" "15-tunnels.conf создают только на u-1. Ctrl+C в окнах с python3 и ssh -N" eval '[ -s "$W/forbid.txt" ] && sudo sshd -T | grep -qx "allowtcpforwarding yes" && [ -z "$(ss -ltnH "sport = :8000 or sport = :1080")" ]'
+task 15 home u-1 "Туннель -D"
+chk "socks.txt: тот же запрос с u-3 и со шлюза" "Один curl напрямую, второй через --proxy, шаг 15.2, потом сразу 15.3" order "$W/socks.txt" '^10\.20\.0\.13 ' '^(10\.20\.0\.1|192\.168\.83\.11|127\.0\.0\.1) '
+task 16 star u-2 "PostgreSQL"
+chk "pg.txt: база и копия совпали" "pg_dump -Fc, pg_restore в другую базу, шаг 17.2" eval '[ "$(grep -cE "^(pgphones|pg_test)\|" "$W/pg.txt")" = 2 ] && [ "$(cut -d"|" -f2- "$W/pg.txt" | sort -u | wc -l)" = 1 ]'
+task 17 star u-2 "PostgreSQL: уборка"
 chk "Службы и порта 5432 на сервере нет" "apt purge 'postgresql*', правило ufw удалить" eval '[ -s "$W/pg.txt" ] && [ -z "$(ss -ltnH "sport = :5432")" ] && ! fw "^(10\.20\.0\.12 )?5432"'
-task 14 star u-1 "PostgreSQL: сеть"
+task 17 star u-1 "PostgreSQL: сеть"
 chk "pg.txt: таблица видна с u-1" "Три двери: listen_addresses, pg_hba.conf, ufw" has "$W/pg.txt" 'anna +\| 101'
